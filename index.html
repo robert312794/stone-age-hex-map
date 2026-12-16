@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stone age hex map</title>
+<meta name="claude:search" content="A browser prototype of a turn-based stone age strategy map built from hexagonal tiles. Each tile has terrain, resource richness and a population of workers who farm, hunt, mine and cut wood, make their own shelter and clothing, and invest surplus in small industries. Goods travel between tiles along routes slowed by terrain. Resembles a cross between a grand strategy economy game and a hex board game.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans+SC:wght@700;800&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#efe4cf,#1b1712);--panel:light-dark(#fbf5e9,#26201a);--ink:light-dark(#241c13,#efe4cf);--mute:light-dark(#6d5f4c,#b3a48c);--line:light-dark(#d8c8ab,#3d342a);--acc:#d9822b;--bad:#c4402f;--good:#5e8f3a;--sea:light-dark(#2f5f80,#16374d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:10px 16px;background:#2b2118;color:#efe4cf}
+h1{font:800 32px/1.05 "Alegreya Sans SC",serif;margin:0;color:#efe4cf}
+h2{font:700 22px/1.1 "Alegreya Sans SC",serif;margin:0 0 4px}
+h3{font:700 17px/1.2 "Alegreya Sans",sans-serif;margin:14px 0 6px}
+.tot{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:15px;color:#d8c8ab;flex:1}
+.tot b{color:#fff}
+button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:8px 14px;min-height:44px;background:var(--acc);color:#1b1206;cursor:pointer}
+button.s{background:transparent;color:var(--ink);border:1px solid var(--line);min-height:36px;min-width:36px;padding:4px 10px}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:calc(100vh - 64px);min-height:560px}
+#mapwrap{position:relative;background:var(--sea);overflow:hidden;touch-action:none}
+canvas{display:block;width:100%;height:100%;cursor:pointer}
+#modes{position:absolute;left:10px;top:10px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100% - 20px)}
+#modes button{min-height:34px;padding:4px 10px;font-size:14px;background:#2b2118d9;color:#efe4cf}
+#modes button[aria-pressed=true]{background:var(--acc);color:#1b1206}
+#tip{position:absolute;pointer-events:none;background:#2b2118ee;color:#efe4cf;padding:6px 10px;border-radius:6px;font-size:14px;display:none;max-width:240px}
+#hint{position:absolute;left:10px;bottom:10px;background:#2b2118d9;color:#efe4cf;padding:6px 10px;border-radius:6px;font-size:14px}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:14px 16px 24px}
+.mute{color:var(--mute);font-size:14px}
+.row{display:flex;align-items:center;gap:8px;padding:3px 0}
+.row .n{flex:1}
+.row .v{font-variant-numeric:tabular-nums;min-width:2.5em;text-align:right;font-weight:700}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;flex:1}
+.bar i{display:block;height:100%;background:var(--good)}
+.pips{letter-spacing:2px;color:var(--acc)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 16px}
+.ind{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0}
+.ind p{margin:2px 0;font-size:14px;color:var(--mute)}
+select,input{font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:40px}
+#log{font-size:14px;color:var(--mute);max-height:180px;overflow-y:auto;margin:0;padding-left:18px}
+.warn{color:var(--bad);font-weight:700}
+.ok{color:var(--good);font-weight:700}
+@media(max-width:820px){main{grid-template-columns:1fr;height:auto}#mapwrap{height:62vh}aside{border-left:0;border-top:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Stone age hex map</h1>
+  <div class="tot" id="tot"></div>
+  <button id="end">End turn</button>
+</header>
+<main>
+  <div id="mapwrap">
+    <canvas id="cv" aria-label="Hex map. Click a tile to inspect it."></canvas>
+    <div id="modes"></div>
+    <div id="tip"></div>
+    <div id="hint">Drag to pan, scroll to zoom, click a tile</div>
+  </div>
+  <aside id="side"></aside>
+</main>
+
+<!-- ============ MODEL: pure data + rules, no DOM. Extend the tables to add content. ============ -->
+<script>
+const MODEL = (() => {
+  // Terrain: move = cost to enter (route turns & losses), cap = base population capacity,
+  // rich = [min,max] richness 0..3 for each extractable resource.
+  const TERRAIN = {
+    water:  {name:'Lake',      color:'#3f6f8f', move:Infinity, cap:0,  rich:{grain:[0,0],game:[0,0],stone:[0,0],wood:[0,0]}},
+    grass:  {name:'Grassland', color:'#a9b65e', move:1, cap:70, rich:{grain:[2,3],game:[1,2],stone:[0,1],wood:[0,1]}},
+    steppe: {name:'Steppe',    color:'#cdb46c', move:1, cap:35, rich:{grain:[1,2],game:[2,3],stone:[0,1],wood:[0,0]}},
+    forest: {name:'Forest',    color:'#4e7b3a', move:2, cap:40, rich:{grain:[0,1],game:[2,3],stone:[0,1],wood:[2,3]}},
+    hills:  {name:'Hills',     color:'#a68d5d', move:2, cap:40, rich:{grain:[1,1],game:[1,2],stone:[2,3],wood:[0,2]}},
+    mount:  {name:'Mountains', color:'#8d8781', move:4, cap:12, rich:{grain:[0,0],game:[0,1],stone:[3,3],wood:[0,1]}},
+    marsh:  {name:'Marsh',     color:'#6c8c70', move:3, cap:25, rich:{grain:[0,1],game:[1,2],stone:[0,0],wood:[1,2]}},
+  };
+  const RES = {grain:'Grain fields', game:'Game animals', stone:'Stone', wood:'Timber'};
+
+  // Goods held in tile stockpiles. spoil = fraction lost per turn in storage.
+  const GOODS = {
+    grain:{name:'Grain',spoil:.03}, meat:{name:'Meat',spoil:.25}, pelts:{name:'Pelts',spoil:.02},
+    stone:{name:'Stone',spoil:0}, wood:{name:'Wood',spoil:.01},
+    shelter:{name:'Shelter',spoil:.05}, clothing:{name:'Clothing',spoil:.08},
+    tools:{name:'Tools',spoil:.05}, weapons:{name:'Weapons',spoil:.04},
+  };
+  const FOOD = ['meat','grain']; // eaten in this order (perishables first)
+
+  // Jobs: res = tile resource that scales output, out = goods per worker at richness 2, boost = equipment good.
+  const JOBS = {
+    farmer: {name:'Farmers',     res:'grain', out:{grain:2.6},             boost:'tools',   bonus:.5},
+    hunter: {name:'Hunters',     res:'game',  out:{meat:1.8,pelts:.5},     boost:'weapons', bonus:.6},
+    miner:  {name:'Miners',      res:'stone', out:{stone:.9},              boost:'tools',   bonus:.5},
+    lumber: {name:'Lumberjacks', res:'wood',  out:{wood:1.1},              boost:'tools',   bonus:.5},
+    artisan:{name:'Artisans',    res:null,    out:{}},
+  };
+  const RICH = [0,.55,1,1.4];
+
+  // Self-sufficiency: what each person needs, and what it takes to make it themselves.
+  const NEEDS = {food:1, shelter:1, clothing:1};
+  const CRAFT = { // primitive goods people make on their own time
+    shelter: {in:{wood:1},  labor:.2},
+    clothing:{in:{pelts:1}, labor:.15},
+  };
+
+  // Industries: built from surplus once a tile is well supplied, staffed by artisans.
+  const IND = {
+    knapper: {name:'Flint knapper', cost:{stone:25,wood:15}, staff:3, in:{stone:1,wood:.5}, out:{tools:1.2},
+              desc:'Stone axes, hoes and picks. Equipped farmers, miners and lumberjacks work 50% harder.'},
+    spear:   {name:'Spear maker',   cost:{wood:25,stone:15}, staff:3, in:{wood:1,stone:.4}, out:{weapons:1.2},
+              desc:'Spears and bows. Armed hunters bring back 60% more.'},
+    huts:    {name:'Hut builders',  cost:{wood:35,stone:20,pelts:10}, staff:4, in:{wood:1,stone:.4}, out:{shelter:3}, cap:30,
+              desc:'Sturdy huts at 3 shelter per artisan, and room for 30 more people.'},
+    tanner:  {name:'Tannery',       cost:{wood:20,stone:10}, staff:3, in:{pelts:1}, out:{clothing:2.5},
+              desc:'Cured hides make 2.5 clothing per pelt instead of 1.'},
+  };
+  const WELL_TURNS = 2; // turns of full supply before a tile can build
+
+  // ---------- map ----------
+  function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+  function noise(W,H,R,scale){
+    const gw=Math.ceil(W/scale)+2, gh=Math.ceil(H/scale)+2, g=[...Array(gw*gh)].map(R);
+    return (x,y)=>{x/=scale;y/=scale;const x0=x|0,y0=y|0,fx=x-x0,fy=y-y0,s=t=>t*t*(3-2*t),
+      a=g[y0*gw+x0],b=g[y0*gw+x0+1],c=g[(y0+1)*gw+x0],d=g[(y0+1)*gw+x0+1];
+      return a+(b-a)*s(fx)+(c-a)*s(fy)+(a-b-c+d)*s(fx)*s(fy)};
+  }
+  const emptyStock=()=>Object.fromEntries(Object.keys(GOODS).map(k=>[k,0]));
+  const emptyJobs=()=>Object.fromEntries(Object.keys(JOBS).map(k=>[k,0]));
+
+  function newGame(seed=Date.now()%1e6, W=24, H=16){
+    const R=rng(seed), e1=noise(W,H,R,5), e2=noise(W,H,R,2.5), m1=noise(W,H,R,4);
+    const tiles=[];
+    for(let r=0;r<H;r++)for(let c=0;c<W;c++){
+      const dx=(c-W/2)/(W/2), dy=(r-H/2)/(H/2), edge=Math.max(Math.abs(dx),Math.abs(dy));
+      const elev=e1(c,r)*.7+e2(c,r)*.3-Math.max(0,edge-.75)*1.6, wet=m1(c,r);
+      let t = elev<.3?'water': elev>.74?'mount': elev>.62?'hills': wet>.68&&elev<.42?'marsh': wet>.55?'forest': wet<.33?'steppe':'grass';
+      const rich={};for(const k in RES){const[a,b]=TERRAIN[t].rich[k];rich[k]=a+Math.floor(R()*(b-a+1))}
+      tiles.push({id:tiles.length,c,r,t,rich,pop:0,grow:0,jobs:emptyJobs(),stock:emptyStock(),ind:{},well:0,sat:{food:1,shelter:1,clothing:1},last:{}});
+    }
+    const g={seed,W,H,turn:1,tiles,ships:[],log:[]};
+    // start on the best grassland: lots of different resources nearby
+    let best=null,bs=-1;
+    for(const t of tiles){if(t.t!=='grass')continue;const ns=neighbors(g,t);
+      const s=ns.reduce((a,n)=>a+(n.t==='forest')*3+(n.t==='hills')*3+(n.t!=='water'),0)-Math.abs(t.c-W/2)*.6-Math.abs(t.r-H/2)*.6+R();
+      if(s>bs){bs=s;best=t}}
+    best=best||tiles.find(t=>t.t!=='water');
+    best.rich.grain=Math.max(best.rich.grain,2);best.rich.game=Math.max(best.rich.game,1);best.rich.wood=Math.max(best.rich.wood,1);best.rich.stone=Math.max(best.rich.stone,1);
+    Object.assign(best,{pop:40,jobs:{...emptyJobs(),farmer:22,hunter:8,lumber:6,miner:4},
+      stock:{...emptyStock(),grain:50,meat:10,wood:25,stone:15,pelts:12,shelter:36,clothing:36}});
+    g.start=best.id;
+    return g;
+  }
+  function tileAt(g,c,r){return c<0||r<0||c>=g.W||r>=g.H?null:g.tiles[r*g.W+c]}
+  function neighbors(g,t){ // odd-r offset, pointy-top
+    const d=t.r&1?[[1,0],[1,-1],[0,-1],[-1,0],[0,1],[1,1]]:[[1,0],[0,-1],[-1,-1],[-1,0],[-1,1],[0,1]];
+    return d.map(([dc,dr])=>tileAt(g,t.c+dc,t.r+dr)).filter(Boolean);
+  }
+
+  // ---------- jobs ----------
+  const idle=t=>t.pop-Object.values(t.jobs).reduce((a,b)=>a+b,0);
+  const artisanSlots=t=>Object.keys(t.ind).reduce((a,k)=>a+IND[k].staff*t.ind[k],0);
+  function setJob(t,j,n){
+    n=Math.max(0,Math.round(n));
+    if(j==='artisan')n=Math.min(n,artisanSlots(t));
+    if(JOBS[j].res&&!t.rich[JOBS[j].res])n=0;
+    t.jobs[j]=Math.min(n,t.jobs[j]+idle(t));
+  }
+  // output of n workers: diminishing returns as a tile gets crowded
+  function jobOutput(t,j,n,equip){
+    const J=JOBS[j];if(!J.res||!n)return{};
+    const r=RICH[t.rich[J.res]], k=20+20*t.rich[J.res];
+    const eff=n/(1+n/k)*r*(1+(J.bonus||0)*equip);
+    return Object.fromEntries(Object.entries(J.out).map(([g,v])=>[g,v*eff]));
+  }
+
+  // ---------- turn ----------
+  function tileCap(t){return TERRAIN[t.t].cap+Object.keys(t.ind).reduce((a,k)=>a+(IND[k].cap||0)*t.ind[k],0)}
+  const canBuild=t=>t.pop>0&&t.well>=WELL_TURNS;
+  const affords=(t,cost)=>Object.entries(cost).every(([g,v])=>t.stock[g]>=v);
+  function build(t,k){
+    if(!canBuild(t)||!affords(t,IND[k].cost))return false;
+    for(const[g,v]of Object.entries(IND[k].cost))t.stock[g]-=v;
+    t.ind[k]=(t.ind[k]||0)+1;return true;
+  }
+
+  function stepTile(g,t,log){
+    if(t.pop<=0){t.pop=0;t.jobs=emptyJobs();return}
+    const S=t.stock, P=t.pop, made={}, add=(k,v)=>{S[k]+=v;made[k]=(made[k]||0)+v};
+    const foodHave=FOOD.reduce((a,k)=>a+S[k],0), foodRatio=Math.min(1,foodHave/(P*NEEDS.food));
+
+    // 1. People make their own shelter and clothing, if fed and the materials are there.
+    let labor=0;
+    for(const[k,c]of Object.entries(CRAFT)){
+      let want=Math.max(0,P*NEEDS[k]*1.05-S[k]);
+      for(const[g,v]of Object.entries(c.in))want=Math.min(want,S[g]/v);
+      want=Math.min(want*foodRatio,(P*.4-labor)/c.labor);
+      if(want<=0)continue;
+      for(const[g,v]of Object.entries(c.in))S[g]-=want*v;
+      add(k,want);labor+=want*c.labor;
+    }
+    // 2. Workers produce. Hunger and time spent crafting both cut output.
+    const vigor=(1-labor/P)*(.4+.6*foodRatio);
+    const toolsNeed={tools:0,weapons:0};
+    for(const j in JOBS)if(JOBS[j].boost)toolsNeed[JOBS[j].boost]+=t.jobs[j];
+    for(const j in JOBS){
+      const b=JOBS[j].boost, equip=b?Math.min(1,S[b]/Math.max(1,toolsNeed[b])):0;
+      for(const[gk,v]of Object.entries(jobOutput(t,j,t.jobs[j]*vigor,equip)))add(gk,v);
+    }
+    // 3. Industries: artisans fill workshops in the order built.
+    let art=t.jobs.artisan*vigor;
+    for(const k in t.ind){
+      const I=IND[k];let n=Math.min(art,I.staff*t.ind[k]);art-=n;
+      for(const[gk,v]of Object.entries(I.in))n=Math.min(n,S[gk]/v);
+      if(n<=0)continue;
+      for(const[gk,v]of Object.entries(I.in))S[gk]-=n*v;
+      for(const[gk,v]of Object.entries(I.out))add(gk,n*v);
+    }
+    // 4. Consumption: everyone eats.
+    let hunger=P*NEEDS.food,eaten=0;
+    for(const k of FOOD){const e=Math.min(S[k],hunger);S[k]-=e;hunger-=e;eaten+=e}
+    t.sat={food:eaten/P, shelter:Math.min(1,S.shelter/P), clothing:Math.min(1,S.clothing/P)};
+    // 5. Wear and spoilage.
+    for(const k in S)S[k]=Math.max(0,S[k]*(1-GOODS[k].spoil));
+    // 6. Population change.
+    const{food,shelter,clothing}=t.sat, cap=tileCap(t);
+    if(food<.99)t.grow-=P*(1-food)*.3;
+    else t.grow+=P*.06*((shelter+clothing)/2)**2*Math.max(-.5,1-P/cap);
+    if(shelter<.6||clothing<.6)t.grow-=P*.02;
+    const d=Math.trunc(t.grow);t.grow-=d;
+    if(d>0){t.pop+=d;const j=t.rich.grain>=t.rich.game?'farmer':'hunter';t.jobs[j]+=d;log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) grew by ${d}.`)}
+    if(d<0){removePeople(t,-d);log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) lost ${-d} people${food<.99?' to hunger':' to exposure'}.`)}
+    const well=food>=.99&&shelter>=.95&&clothing>=.95;
+    t.well=well?t.well+1:0;
+    if(t.well===WELL_TURNS)log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) is well supplied and can build industries.`);
+    t.last=made;
+  }
+  function removePeople(t,n){
+    n=Math.min(n,t.pop);let fromIdle=Math.min(n,idle(t));t.pop-=n;n-=fromIdle;
+    while(n>0){const j=Object.keys(t.jobs).sort((a,b)=>t.jobs[b]-t.jobs[a])[0];if(!t.jobs[j])break;t.jobs[j]--;n--}
+    if(t.pop<=0){t.pop=0;t.jobs=emptyJobs();t.well=0}
+  }
+
+  // ---------- transport ----------
+  // Cheapest path by terrain move cost. Each point of cost loses 3% of cargo; 3 points per turn.
+  const LOSS=.03, SPEED=3;
+  function route(g,a,b){
+    const dist=new Map([[a.id,0]]),prev=new Map(),open=[a];
+    while(open.length){
+      open.sort((x,y)=>dist.get(x.id)-dist.get(y.id));const u=open.shift();
+      if(u===b)break;
+      for(const v of neighbors(g,u)){const m=TERRAIN[v.t].move;if(!isFinite(m))continue;
+        const nd=dist.get(u.id)+m;if(nd<(dist.get(v.id)??Infinity)){dist.set(v.id,nd);prev.set(v.id,u);open.push(v)}}
+    }
+    if(!dist.has(b.id)||a===b)return null;
+    const path=[b];while(path[0]!==a)path.unshift(prev.get(path[0].id));
+    const cost=dist.get(b.id);
+    return{path:path.map(t=>t.id),cost,turns:Math.max(1,Math.ceil(cost/SPEED)),keep:(1-LOSS)**cost};
+  }
+  function ship(g,from,to,good,amt){
+    const rt=route(g,from,to);if(!rt||amt<=0)return false;
+    let food=0;
+    if(good==='people'){amt=Math.min(Math.floor(amt),from.pop-1);if(amt<1)return false;removePeople(from,amt);
+      // settlers carry up to 3 turns of food with them
+      let want=amt*3;for(const k of FOOD){const e=Math.min(from.stock[k],want);from.stock[k]-=e;want-=e;food+=e}}
+    else{amt=Math.min(amt,from.stock[good]);if(amt<=0)return false;from.stock[good]-=amt}
+    g.ships.push({from:from.id,to:to.id,good,amt,eta:g.turn+rt.turns,path:rt.path,keep:good==='people'?1:rt.keep,food});
+    return true;
+  }
+  function arrive(g,s,log){
+    const t=g.tiles[s.to],n=s.amt*s.keep;
+    if(s.good==='people'){
+      const founded=!t.pop;t.pop+=s.amt;
+      // settlers go to whichever food job the land supports best
+      const best=t.rich.grain*RICH[2]*JOBS.farmer.out.grain>=t.rich.game*JOBS.hunter.out.meat?'farmer':'hunter';
+      const wood=t.rich.wood?Math.floor(s.amt/5):0;t.jobs[best]+=s.amt-wood;t.jobs.lumber+=wood;t.stock.grain+=s.food||0;
+      log.push(founded?`${s.amt} settlers founded a camp on ${TERRAIN[t.t].name} (${t.c},${t.r}).`:`${s.amt} people arrived at (${t.c},${t.r}).`);
+    }else{t.stock[s.good]+=n;log.push(`${n.toFixed(0)} ${GOODS[s.good].name.toLowerCase()} arrived at (${t.c},${t.r}).`)}
+  }
+
+  function endTurn(g){
+    const log=[];
+    for(const t of g.tiles)stepTile(g,t,log);
+    g.ships=g.ships.filter(s=>{if(s.eta<=g.turn+1){arrive(g,s,log);return false}return true});
+    g.turn++;
+    g.log=[...log.map(m=>`Turn ${g.turn}: ${m}`),...g.log].slice(0,60);
+    return log;
+  }
+
+  return{TERRAIN,RES,GOODS,JOBS,IND,NEEDS,CRAFT,RICH,WELL_TURNS,newGame,neighbors,tileAt,idle,setJob,jobOutput,tileCap,canBuild,affords,build,route,ship,endTurn,artisanSlots};
+})();
+</script>
+
+<!-- ============ VIEW ============ -->
+<script>
+{
+const M=MODEL, cv=document.getElementById('cv'), ctx=cv.getContext('2d'), side=document.getElementById('side'), tip=document.getElementById('tip');
+let G, sel=null, mode='terrain', cam={x:0,y:0,z:1}, pick=null; // pick = pending shipment awaiting a destination
+const SQ=Math.sqrt(3), SZ=30;
+
+const MODES={terrain:'Terrain',pop:'Population',supply:'Supply',grain:'Grain',game:'Game',stone:'Stone',wood:'Timber',move:'Travel cost'};
+document.getElementById('modes').innerHTML=Object.entries(MODES).map(([k,v])=>`<button data-m="${k}" aria-pressed="${k===mode}">${v}</button>`).join('');
+document.getElementById('modes').onclick=e=>{const m=e.target.dataset.m;if(!m)return;mode=m;
+  document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));draw()};
+
+const center=t=>({x:SZ*SQ*(t.c+.5*(t.r&1))+SZ, y:SZ*1.5*t.r+SZ});
+function hexPath(x,y,s){ctx.beginPath();for(let i=0;i<6;i++){const a=Math.PI/180*(60*i-30);ctx.lineTo(x+s*Math.cos(a),y+s*Math.sin(a))}ctx.closePath()}
+const mix=(a,b,f)=>{const p=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));const A=p(a),B=p(b);return`rgb(${A.map((v,i)=>Math.round(v+(B[i]-v)*f)).join()})`};
+
+function tileColor(t){
+  const T=M.TERRAIN[t.t];
+  if(t.t==='water')return T.color;
+  if(mode==='terrain')return T.color;
+  if(mode==='pop')return t.pop?mix('#e9d9b4','#8a2f1c',Math.min(1,t.pop/120)):'#cfc4ad';
+  if(mode==='supply'){if(!t.pop)return'#cfc4ad';const s=Math.min(t.sat.food,t.sat.shelter,t.sat.clothing);return t.well>=M.WELL_TURNS?'#5e8f3a':mix('#c4402f','#e0c35a',s)}
+  if(mode==='move')return mix('#f0e6c8','#5a3e2b',(T.move-1)/3);
+  return mix('#e9e0cc',{grain:'#c99a1e',game:'#8a4a26',stone:'#5f6670',wood:'#2f5e2a'}[mode],t.rich[mode]/3);
+}
+function glyph(t,x,y){
+  ctx.strokeStyle='#00000055';ctx.fillStyle='#00000040';ctx.lineWidth=1.5;
+  const k=t.t;
+  if(k==='forest')for(const[dx,dy]of[[-9,4],[0,-6],[9,4]]){ctx.beginPath();ctx.moveTo(x+dx,y+dy-9);ctx.lineTo(x+dx-6,y+dy+4);ctx.lineTo(x+dx+6,y+dy+4);ctx.fill()}
+  if(k==='mount'){ctx.beginPath();ctx.moveTo(x-16,y+8);ctx.lineTo(x-5,y-11);ctx.lineTo(x+2,y);ctx.lineTo(x+8,y-8);ctx.lineTo(x+17,y+8);ctx.stroke()}
+  if(k==='hills')for(const dx of[-8,7]){ctx.beginPath();ctx.arc(x+dx,y+6,8,Math.PI,0);ctx.stroke()}
+  if(k==='grass')for(const[dx,dy]of[[-10,-4],[4,-9],[10,5],[-4,8]]){ctx.beginPath();ctx.moveTo(x+dx,y+dy+3);ctx.lineTo(x+dx-2,y+dy-3);ctx.moveTo(x+dx,y+dy+3);ctx.lineTo(x+dx+2,y+dy-3);ctx.stroke()}
+  if(k==='steppe')for(const[dx,dy]of[[-9,-5],[6,-8],[11,4],[-3,7],[-12,6]]){ctx.beginPath();ctx.arc(x+dx,y+dy,1.4,0,7);ctx.fill()}
+  if(k==='marsh')for(const dy of[-5,2,9]){ctx.beginPath();ctx.moveTo(x-11,y+dy);ctx.lineTo(x+11,y+dy);ctx.stroke()}
+  if(k==='water'){ctx.strokeStyle='#ffffff40';for(const dy of[-4,5]){ctx.beginPath();ctx.moveTo(x-10,y+dy);ctx.quadraticCurveTo(x-5,y+dy-4,x,y+dy);ctx.quadraticCurveTo(x+5,y+dy+4,x+10,y+dy);ctx.stroke()}}
+}
+function hut(x,y){ctx.fillStyle='#3a2616';ctx.beginPath();ctx.moveTo(x-9,y+5);ctx.lineTo(x,y-8);ctx.lineTo(x+9,y+5);ctx.closePath();ctx.fill();ctx.fillStyle='#e7b45a';ctx.fillRect(x-2,y,4,5)}
+
+function draw(){
+  const w=cv.clientWidth,h=cv.clientHeight,dpr=devicePixelRatio||1;
+  if(cv.width!==w*dpr||cv.height!==h*dpr){cv.width=w*dpr;cv.height=h*dpr}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  ctx.translate(cam.x,cam.y);ctx.scale(cam.z,cam.z);
+  const routeIds=new Set(pick?.rt?.path||[]);
+  for(const t of G.tiles){
+    const{x,y}=center(t);hexPath(x,y,SZ);ctx.fillStyle=tileColor(t);ctx.fill();
+    ctx.strokeStyle='#00000030';ctx.lineWidth=1;ctx.stroke();
+    if(mode==='terrain')glyph(t,x,y);
+    else if(['grain','game','stone','wood'].includes(mode)&&t.t!=='water'){ctx.fillStyle='#1b1712';ctx.font='700 14px Alegreya Sans';ctx.textAlign='center';ctx.fillText('●'.repeat(t.rich[mode])||'·',x,y+5)}
+    else if(mode==='move'&&t.t!=='water'){ctx.fillStyle='#1b1712';ctx.font='700 15px Alegreya Sans';ctx.textAlign='center';ctx.fillText(M.TERRAIN[t.t].move,x,y+5)}
+    if(routeIds.has(t.id)){hexPath(x,y,SZ-4);ctx.strokeStyle='#ffe08a';ctx.lineWidth=3;ctx.setLineDash([5,4]);ctx.stroke();ctx.setLineDash([])}
+  }
+  // shipments in transit
+  for(const s of G.ships){ctx.strokeStyle='#ffe08acc';ctx.lineWidth=3;ctx.beginPath();s.path.forEach(id=>{const{x,y}=center(G.tiles[id]);ctx.lineTo(x,y)});ctx.stroke()}
+  for(const t of G.tiles)if(t.pop){
+    const{x,y}=center(t);hexPath(x,y,SZ-2);ctx.strokeStyle='#d9822b';ctx.lineWidth=3;ctx.stroke();
+    hut(x,y-6);ctx.fillStyle='#1b1712';ctx.font='800 13px Alegreya Sans';ctx.textAlign='center';
+    ctx.fillStyle='#fff8e8';ctx.fillRect(x-13,y+3,26,15);ctx.fillStyle='#1b1712';ctx.fillText(t.pop,x,y+15);
+  }
+  if(sel){const{x,y}=center(sel);hexPath(x,y,SZ);ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke()}
+}
+
+// ---------- input ----------
+function toTile(px,py){
+  const x=(px-cam.x)/cam.z-SZ,y=(py-cam.y)/cam.z-SZ;
+  let q=(SQ/3*x-y/3)/SZ,r=2/3*y/SZ,s=-q-r,rq=Math.round(q),rr=Math.round(r),rs=Math.round(s);
+  const dq=Math.abs(rq-q),dr=Math.abs(rr-r),ds=Math.abs(rs-s);
+  if(dq>dr&&dq>ds)rq=-rr-rs;else if(dr>ds)rr=-rq-rs;
+  return M.tileAt(G,rq+(rr-(rr&1))/2,rr);
+}
+let drag=null;
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,moved:false};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{
+  const b=cv.getBoundingClientRect();
+  if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>5)drag.moved=true;
+    if(drag.moved){cam.x=drag.cx+dx;cam.y=drag.cy+dy;draw()}tip.style.display='none';return}
+  const t=toTile(e.clientX-b.left,e.clientY-b.top);
+  if(!t){tip.style.display='none';return}
+  const T=M.TERRAIN[t.t];
+  tip.innerHTML=`<b>${T.name}</b> (${t.c},${t.r})<br>`+(t.t==='water'?'Impassable':
+    Object.keys(M.RES).map(k=>`${M.RES[k]} ${'●'.repeat(t.rich[k])||'none'}`).join('<br>')+`<br>Travel cost ${T.move}`+(t.pop?`<br>Population ${t.pop}`:''));
+  tip.style.display='block';tip.style.left=Math.min(e.clientX-b.left+14,b.width-250)+'px';tip.style.top=(e.clientY-b.top+14)+'px';
+});
+cv.addEventListener('pointerleave',()=>tip.style.display='none');
+cv.addEventListener('pointerup',e=>{
+  const d=drag;drag=null;if(d?.moved)return;
+  const b=cv.getBoundingClientRect(),t=toTile(e.clientX-b.left,e.clientY-b.top);if(!t)return;
+  if(pick&&t.id!==pick.from){pick.to=t.id;pick.rt=M.route(G,G.tiles[pick.from],t);draw();render();return}
+  sel=t;pick=null;draw();render();
+});
+cv.addEventListener('wheel',e=>{e.preventDefault();const b=cv.getBoundingClientRect(),px=e.clientX-b.left,py=e.clientY-b.top;
+  const z=Math.min(2.5,Math.max(.4,cam.z*(e.deltaY<0?1.12:1/1.12)));cam.x=px-(px-cam.x)*z/cam.z;cam.y=py-(py-cam.y)*z/cam.z;cam.z=z;draw()},{passive:false});
+new ResizeObserver(()=>draw()).observe(cv);
+
+// ---------- panel ----------
+const f=v=>v>=10?Math.round(v):(Math.round(v*10)/10);
+const pct=v=>Math.round(v*100)+'%';
+function render(){
+  const all=G.tiles.filter(t=>t.pop),pop=all.reduce((a,t)=>a+t.pop,0);
+  document.getElementById('tot').innerHTML=`<span>Turn <b>${G.turn}</b></span><span>Camps <b>${all.length}</b></span><span>People <b>${pop}</b></span><span>Shipments <b>${G.ships.length}</b></span>`;
+  if(!sel){side.innerHTML=intro();bindSide();return}
+  const t=sel,T=M.TERRAIN[t.t];
+  let h=`<h2>${T.name} <span class="mute">(${t.c},${t.r})</span></h2>`;
+  h+=`<div class="grid2">${Object.keys(M.RES).map(k=>`<div class="row"><span class="n">${M.RES[k]}</span><span class="pips">${'●'.repeat(t.rich[k])||'<span class=mute>none</span>'}</span></div>`).join('')}</div>`;
+  h+=`<p class="mute">Travel cost ${isFinite(T.move)?T.move:'impassable'}. Room for about ${M.tileCap(t)} people.</p>`;
+  if(!t.pop){h+=`<p>Nobody lives here.${t.t!=='water'?' Send people from a camp to settle it.':''}</p>`;
+    if(pick&&pick.to===t.id)h+=shipPreview();side.innerHTML=h+logHtml();bindSide();return}
+  // needs
+  h+=`<h3>Needs of ${t.pop} people</h3>`;
+  h+=['food','shelter','clothing'].map(k=>`<div class="row"><span class="n" style="flex:0 0 80px">${k[0].toUpperCase()+k.slice(1)}</span><div class="bar"><i style="width:${pct(Math.min(1,t.sat[k]))};background:${t.sat[k]<.95?'var(--bad)':'var(--good)'}"></i></div><span class="v">${pct(Math.min(1,t.sat[k]))}</span></div>`).join('');
+  h+=t.well>=M.WELL_TURNS?`<p class="ok">Well supplied: surplus can go into industries.</p>`:`<p class="mute">Fully supplied for ${t.well} of ${M.WELL_TURNS} turns needed to build industries.</p>`;
+  // jobs
+  const idle=M.idle(t);
+  h+=`<h3>Workers <span class="mute">${idle} idle</span></h3>`;
+  for(const j in M.JOBS){
+    const J=M.JOBS[j],can=J.res?t.rich[J.res]>0:M.artisanSlots(t)>0;
+    const out=J.res?Object.entries(M.JOBS[j].out).map(([g])=>M.GOODS[g].name).join(', '):`${M.artisanSlots(t)} workshop places`;
+    h+=`<div class="row"><span class="n">${J.name} <span class="mute">${can?out:'not possible here'}</span></span>
+      <button class="s" data-j="${j}" data-d="-5" aria-label="5 fewer ${J.name}">−5</button><button class="s" data-j="${j}" data-d="-1" aria-label="One fewer ${J.name}">−</button>
+      <span class="v">${t.jobs[j]}</span>
+      <button class="s" data-j="${j}" data-d="1" ${!can||!idle?'disabled':''} aria-label="One more ${J.name}">+</button><button class="s" data-j="${j}" data-d="5" ${!can||!idle?'disabled':''} aria-label="5 more ${J.name}">+5</button></div>`;
+  }
+  // stock
+  h+=`<h3>Stockpile <span class="mute">made last turn</span></h3><div class="grid2">`+Object.keys(M.GOODS).map(k=>`<div class="row"><span class="n">${M.GOODS[k].name}</span><span class="v">${f(t.stock[k])}</span><span class="mute" style="min-width:3em;text-align:right">${t.last[k]?'+'+f(t.last[k]):''}</span></div>`).join('')+`</div>`;
+  const food=t.stock.grain+t.stock.meat;
+  h+=`<p class="mute">Food lasts ${(food/t.pop).toFixed(1)} turns at no new harvest. Meat spoils fast, grain keeps.</p>`;
+  // industries
+  h+=`<h3>Industries</h3>`;
+  for(const k in M.IND){const I=M.IND[k],ok=M.canBuild(t)&&M.affords(t,I.cost);
+    h+=`<div class="ind"><div class="row"><b class="n">${I.name}${t.ind[k]?` × ${t.ind[k]}`:''}</b><button class="s" data-b="${k}" ${ok?'':'disabled'}>Build</button></div>
+      <p>${I.desc}</p><p>Costs ${Object.entries(I.cost).map(([g,v])=>`${v} ${M.GOODS[g].name.toLowerCase()}`).join(', ')}. Uses ${Object.entries(I.in).map(([g,v])=>`${v} ${M.GOODS[g].name.toLowerCase()}`).join(' + ')} per artisan, ${I.staff} artisans.</p></div>`}
+  // shipping
+  h+=`<h3>Send goods or settlers</h3>
+    <div class="row"><select id="sg" aria-label="What to send"><option value="people">People</option>${Object.keys(M.GOODS).map(k=>`<option value="${k}">${M.GOODS[k].name}</option>`).join('')}</select>
+    <input id="sa" type="number" min="1" value="${pick?.amt??10}" style="width:90px" aria-label="Amount">
+    <button class="s" id="spick">${pick?'Pick again':'Pick destination'}</button></div>`;
+  if(pick)h+=shipPreview();
+  side.innerHTML=h+logHtml();
+  if(pick)document.getElementById('sg').value=pick.good;
+  bindSide();
+}
+function shipPreview(){
+  const to=pick.to!=null?G.tiles[pick.to]:null,rt=pick.rt;
+  if(!to)return`<p class="ok">Now click a tile on the map to send to.</p>`;
+  if(!rt)return`<p class="warn">No land route to (${to.c},${to.r}).</p>`;
+  const arrives=pick.good==='people'?pick.amt:pick.amt*rt.keep;
+  return`<div class="ind"><p>To (${to.c},${to.r}) along ${rt.path.length-1} tiles, travel cost ${rt.cost}.</p>
+    <p>Takes <b>${rt.turns}</b> turn${rt.turns>1?'s':''}. ${pick.good==='people'?'Everyone arrives, carrying up to 3 turns of food from here.':`<b>${f(arrives)}</b> of ${pick.amt} arrive (${pct(1-rt.keep)} lost on the way).`}</p>
+    <div class="row"><button id="sgo">Send</button><button class="s" id="sx">Cancel</button></div></div>`;
+}
+const intro=()=>`<h2>Your tribe</h2><p>Click the camp outlined in orange to manage it. Each hex has terrain, resources and people.</p>
+  <p class="mute">Farmers grow grain, hunters bring meat and pelts, miners quarry stone and lumberjacks cut wood. Everyone eats one food a turn and needs shelter and clothing, which they make themselves from wood and pelts if they are fed. Keep a camp fully supplied for ${M.WELL_TURNS} turns to unlock industries. Send settlers to new hexes to spread out.</p>
+  <button class="s" id="goto">Go to my camp</button> <button class="s" id="newg">New map</button>`+logHtml();
+const logHtml=()=>`<h3>Chronicle</h3><ul id="log">${G.log.map(m=>`<li>${m}</li>`).join('')||'<li>The tribe makes camp.</li>'}</ul>`;
+
+function bindSide(){
+  side.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{M.setJob(sel,b.dataset.j,sel.jobs[b.dataset.j]+ +b.dataset.d);save();render()});
+  side.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{if(M.build(sel,b.dataset.b)){G.log.unshift(`Turn ${G.turn}: built a ${M.IND[b.dataset.b].name.toLowerCase()} at (${sel.c},${sel.r}).`);save();render()}});
+  const $=id=>document.getElementById(id);
+  if($('spick'))$('spick').onclick=()=>{pick={from:sel.id,good:$('sg').value,amt:+$('sa').value||0,to:null};render()};
+  if($('sg'))$('sg').onchange=()=>{if(pick){pick.good=$('sg').value;render()}};
+  if($('sa'))$('sa').onchange=()=>{if(pick){pick.amt=+$('sa').value||0;render()}};
+  if($('sgo'))$('sgo').onclick=()=>{const a=G.tiles[pick.from],b=G.tiles[pick.to];
+    if(M.ship(G,a,b,pick.good,pick.amt))G.log.unshift(`Turn ${G.turn}: sent ${pick.good==='people'?'settlers':M.GOODS[pick.good].name.toLowerCase()} from (${a.c},${a.r}) to (${b.c},${b.r}).`);
+    pick=null;sel=a;save();draw();render()};
+  if($('sx'))$('sx').onclick=()=>{pick=null;draw();render()};
+  if($('goto'))$('goto').onclick=()=>{sel=G.tiles[G.start];focus(sel);render()};
+  if($('newg'))$('newg').onclick=()=>{start({});};
+}
+function focus(t){const{x,y}=center(t);cam.x=cv.clientWidth/2-x*cam.z;cam.y=cv.clientHeight/2-y*cam.z;draw()}
+
+document.getElementById('end').onclick=()=>{M.endTurn(G);pick=null;save();draw();render()};
+addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===document.body){document.getElementById('end').click()}if(e.key==='Escape'&&pick){pick=null;draw();render()}});
+
+function save(){} // state kept via claude.hot snapshot below
+window.claude?.hot?.snapshot?.(()=>({G,sel:sel?.id??null}));
+function start(d){
+  G=d.G||M.newGame();sel=d.sel!=null?G.tiles[d.sel]:G.tiles[G.start];pick=null;
+  cam.z=cv.clientWidth<600?.8:1;focus(G.tiles[G.start]);render();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
