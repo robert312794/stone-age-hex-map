@@ -13,10 +13,11 @@ Open `index.html` in any browser. There is no build step.
 
 - A random 24×16 hex map with 7 terrain types. Each tile has a richness of 0 to 3 for grain, game, stone and timber.
 - Terrain sets each tile's population capacity and travel cost.
-- Citizens work as farmers, hunters, miners or lumberjacks, and they all consume food, shelter and clothing.
+- Citizens work as farmers (grain), hunters (pelts), miners (stone) or lumberjacks (wood), and they all consume grain, shelter and clothing.
 - People make their own shelter from wood and clothing from pelts when they are fed.
 - A camp that stays fully supplied for 2 turns can build industries: a flint knapper (tools), a spear maker (weapons), hut builders and a tannery.
 - Goods and settlers travel between tiles along the cheapest route. Rough terrain makes trips slower and loses more cargo.
+- Regular deliveries send goods or people every N turns, keeping a reserve at home.
 
 ## Code layout
 

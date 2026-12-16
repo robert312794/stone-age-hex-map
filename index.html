@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stone age hex map</title>
-<meta name="claude:search" content="A browser prototype of a turn-based stone age strategy map built from hexagonal tiles. Each tile has terrain, resource richness and a population of workers who farm, hunt, mine and cut wood, make their own shelter and clothing, and invest surplus in small industries. Goods travel between tiles along routes slowed by terrain. Includes a step-by-step tutorial and a help menu explaining production and consumption. Resembles a cross between a grand strategy economy game and a hex board game.">
+<meta name="claude:search" content="A browser prototype of a turn-based stone age strategy map built from hexagonal tiles. Each tile has terrain, resource richness and a population of workers who farm, hunt, mine and cut wood, make their own shelter and clothing, and invest surplus in small industries. Goods travel between tiles along routes slowed by terrain, once or as regular scheduled deliveries. Includes a step-by-step tutorial and a help menu explaining production and consumption. Resembles a cross between a grand strategy economy game and a hex board game.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans+SC:wght@700;800&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -105,17 +105,17 @@ const MODEL = (() => {
 
   // Goods held in tile stockpiles. spoil = fraction lost per turn in storage.
   const GOODS = {
-    grain:{name:'Grain',spoil:.03}, meat:{name:'Meat',spoil:.25}, pelts:{name:'Pelts',spoil:.02},
+    grain:{name:'Grain',spoil:.03}, pelts:{name:'Pelts',spoil:.02},
     stone:{name:'Stone',spoil:0}, wood:{name:'Wood',spoil:.01},
     shelter:{name:'Shelter',spoil:.05}, clothing:{name:'Clothing',spoil:.08},
     tools:{name:'Tools',spoil:.05}, weapons:{name:'Weapons',spoil:.04},
   };
-  const FOOD = ['meat','grain']; // eaten in this order (perishables first)
+  const FOOD = ['grain']; // goods that count as food, eaten in this order
 
   // Jobs: res = tile resource that scales output, out = goods per worker at richness 2, boost = equipment good.
   const JOBS = {
     farmer: {name:'Farmers',     res:'grain', out:{grain:2.6},             boost:'tools',   bonus:.5},
-    hunter: {name:'Hunters',     res:'game',  out:{meat:1.8,pelts:.5},     boost:'weapons', bonus:.6},
+    hunter: {name:'Hunters',     res:'game',  out:{pelts:1.1},            boost:'weapons', bonus:.6},
     miner:  {name:'Miners',      res:'stone', out:{stone:.9},              boost:'tools',   bonus:.5},
     lumber: {name:'Lumberjacks', res:'wood',  out:{wood:1.1},              boost:'tools',   bonus:.5},
     artisan:{name:'Artisans',    res:null,    out:{}},
@@ -174,7 +174,7 @@ const MODEL = (() => {
       const rich={};for(const k in RES){const[a,b]=TERRAIN[t].rich[k];rich[k]=a+Math.floor(R()*(b-a+1))}
       tiles.push({id:tiles.length,c,r,t,rich,pop:0,grow:0,jobs:emptyJobs(),stock:emptyStock(),ind:{},well:0,sat:{food:1,shelter:1,clothing:1},last:{}});
     }
-    const g={seed,W,H,turn:1,tiles,ships:[],log:[]};
+    const g={seed,W,H,turn:1,tiles,ships:[],routes:[],log:[]};
     // start on the best grassland: lots of different resources nearby
     let best=null,bs=-1;
     for(const t of tiles){if(t.t!=='grass')continue;const ns=neighbors(g,t);
@@ -182,8 +182,8 @@ const MODEL = (() => {
       if(s>bs){bs=s;best=t}}
     best=best||tiles.find(t=>t.t!=='water');
     best.rich.grain=Math.max(best.rich.grain,2);best.rich.game=Math.max(best.rich.game,1);best.rich.wood=Math.max(best.rich.wood,1);best.rich.stone=Math.max(best.rich.stone,1);
-    Object.assign(best,{pop:40,jobs:{...emptyJobs(),farmer:22,hunter:8,lumber:6,miner:4},
-      stock:{...emptyStock(),grain:50,meat:10,wood:25,stone:15,pelts:12,shelter:36,clothing:36}});
+    Object.assign(best,{pop:40,jobs:{...emptyJobs(),farmer:25,hunter:5,lumber:6,miner:4},
+      stock:{...emptyStock(),grain:60,wood:25,stone:15,pelts:12,shelter:36,clothing:36}});
     g.start=best.id;
     return g;
   }
@@ -264,7 +264,7 @@ const MODEL = (() => {
     else t.grow+=P*RULES.growth*((shelter+clothing)/2)**2*Math.max(-.5,1-P/cap);
     if(shelter<.6||clothing<.6)t.grow-=P*RULES.exposure;
     const d=Math.trunc(t.grow);t.grow-=d;
-    if(d>0){t.pop+=d;const j=t.rich.grain>=t.rich.game?'farmer':'hunter';t.jobs[j]+=d;log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) grew by ${d}.`)}
+    if(d>0){t.pop+=d;const j=t.rich.grain?'farmer':'hunter';t.jobs[j]+=d;log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) grew by ${d}.`)}
     if(d<0){removePeople(t,-d);log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) lost ${-d} people${food<.99?' to hunger':' to exposure'}.`)}
     const well=food>=.99&&shelter>=.95&&clothing>=.95;
     t.well=well?t.well+1:0;
@@ -307,23 +307,41 @@ const MODEL = (() => {
     const t=g.tiles[s.to],n=s.amt*s.keep;
     if(s.good==='people'){
       const founded=!t.pop;t.pop+=s.amt;
-      // settlers go to whichever food job the land supports best
-      const best=t.rich.grain*RICH[2]*JOBS.farmer.out.grain>=t.rich.game*JOBS.hunter.out.meat?'farmer':'hunter';
+      // settlers farm if the land grows grain; otherwise they hunt and rely on deliveries for food
+      const best=t.rich.grain?'farmer':'hunter';
       const wood=t.rich.wood?Math.floor(s.amt/5):0;t.jobs[best]+=s.amt-wood;t.jobs.lumber+=wood;t.stock.grain+=s.food||0;
       log.push(founded?`${s.amt} settlers founded a camp on ${TERRAIN[t.t].name} (${t.c},${t.r}).`:`${s.amt} people arrived at (${t.c},${t.r}).`);
     }else{t.stock[s.good]+=n;log.push(`${n.toFixed(0)} ${GOODS[s.good].name.toLowerCase()} arrived at (${t.c},${t.r}).`)}
   }
 
+  // Scheduled deliveries: send up to amt every N turns, never dipping below the reserve kept at home.
+  function schedule(g,from,to,good,amt,every,reserve){
+    const rt=route(g,from,to);if(!rt||amt<=0)return null;
+    g.routes=g.routes||[];
+    const d={id:(g.nextId=(g.nextId||0)+1),from:from.id,to:to.id,good,amt,every:Math.max(1,Math.round(every)||1),
+      reserve:Math.max(0,reserve||0),next:g.turn,path:rt.path,sent:0,skipped:false};
+    g.routes.push(d);return d;
+  }
+  function unschedule(g,id){g.routes=(g.routes||[]).filter(d=>d.id!==id)}
+  function runDelivery(g,d,log){
+    const a=g.tiles[d.from],b=g.tiles[d.to];d.next=g.turn+d.every;
+    const have=d.good==='people'?a.pop:a.stock[d.good],n=Math.min(d.amt,have-d.reserve);
+    const what=d.good==='people'?'people':GOODS[d.good].name.toLowerCase();
+    if(a.pop&&n>=(d.good==='people'?1:.5)&&ship(g,a,b,d.good,n)){d.sent++;d.skipped=false;return true}
+    if(!d.skipped)log.push(`Delivery of ${what} from (${a.c},${a.r}) to (${b.c},${b.r}) skipped: not enough above the reserve of ${d.reserve}.`);
+    d.skipped=true;return false;
+  }
   function endTurn(g){
     const log=[];
     for(const t of g.tiles)stepTile(g,t,log);
     g.ships=g.ships.filter(s=>{if(s.eta<=g.turn+1){arrive(g,s,log);return false}return true});
     g.turn++;
+    for(const d of g.routes||[])if(g.turn>=d.next)runDelivery(g,d,log);
     g.log=[...log.map(m=>`Turn ${g.turn}: ${m}`),...g.log].slice(0,60);
     return log;
   }
 
-  return{TERRAIN,RES,GOODS,JOBS,IND,NEEDS,CRAFT,RICH,WELL_TURNS,RULES,FOOD,newGame,neighbors,tileAt,idle,setJob,jobOutput,tileCap,canBuild,affords,build,route,ship,endTurn,artisanSlots};
+  return{TERRAIN,RES,GOODS,JOBS,IND,NEEDS,CRAFT,RICH,WELL_TURNS,RULES,FOOD,newGame,neighbors,tileAt,idle,setJob,jobOutput,tileCap,canBuild,affords,build,route,ship,endTurn,artisanSlots,schedule,unschedule,runDelivery};
 })();
 </script>
 
@@ -379,7 +397,8 @@ function draw(){
     else if(mode==='move'&&t.t!=='water'){ctx.fillStyle='#1b1712';ctx.font='700 15px Alegreya Sans';ctx.textAlign='center';ctx.fillText(M.TERRAIN[t.t].move,x,y+5)}
     if(routeIds.has(t.id)){hexPath(x,y,SZ-4);ctx.strokeStyle='#ffe08a';ctx.lineWidth=3;ctx.setLineDash([5,4]);ctx.stroke();ctx.setLineDash([])}
   }
-  // shipments in transit
+  // regular delivery routes (dashed), then shipments in transit (solid)
+  ctx.setLineDash([6,6]);for(const d of G.routes||[]){ctx.strokeStyle='#fff8e8aa';ctx.lineWidth=2;ctx.beginPath();d.path.forEach(id=>{const{x,y}=center(G.tiles[id]);ctx.lineTo(x,y)});ctx.stroke()}ctx.setLineDash([]);
   for(const s of G.ships){ctx.strokeStyle='#ffe08acc';ctx.lineWidth=3;ctx.beginPath();s.path.forEach(id=>{const{x,y}=center(G.tiles[id]);ctx.lineTo(x,y)});ctx.stroke()}
   for(const t of G.tiles)if(t.pop){
     const{x,y}=center(t);hexPath(x,y,SZ-2);ctx.strokeStyle='#d9822b';ctx.lineWidth=3;ctx.stroke();
@@ -426,7 +445,7 @@ const f=v=>v>=10?Math.round(v):(Math.round(v*10)/10);
 const pct=v=>Math.round(v*100)+'%';
 function render(){
   const all=G.tiles.filter(t=>t.pop),pop=all.reduce((a,t)=>a+t.pop,0);
-  document.getElementById('tot').innerHTML=`<span>Turn <b>${G.turn}</b></span><span>Camps <b>${all.length}</b></span><span>People <b>${pop}</b></span><span>Shipments <b>${G.ships.length}</b></span>`;
+  document.getElementById('tot').innerHTML=`<span>Turn <b>${G.turn}</b></span><span>Camps <b>${all.length}</b></span><span>People <b>${pop}</b></span><span>Shipments <b>${G.ships.length}</b></span><span>Regular deliveries <b>${(G.routes||[]).length}</b></span>`;
   if(!sel){side.innerHTML=intro();bindSide();return}
   const t=sel,T=M.TERRAIN[t.t];
   let h=`<h2>${T.name} <span class="mute">(${t.c},${t.r})</span></h2>`;
@@ -451,8 +470,7 @@ function render(){
   }
   // stock
   h+=`<h3 id="stock">Stockpile <span class="mute">made last turn</span></h3><div class="grid2">`+Object.keys(M.GOODS).map(k=>`<div class="row"><span class="n">${M.GOODS[k].name}</span><span class="v">${f(t.stock[k])}</span><span class="mute" style="min-width:3em;text-align:right">${t.last[k]?'+'+f(t.last[k]):''}</span></div>`).join('')+`</div>`;
-  const food=t.stock.grain+t.stock.meat;
-  h+=`<p class="mute">Food lasts ${(food/t.pop).toFixed(1)} turns at no new harvest. Meat spoils fast, grain keeps.</p>`;
+  h+=`<p class="mute">Grain lasts ${(t.stock.grain/t.pop).toFixed(1)} turns with no new harvest.</p>`;
   // industries
   h+=`<h3 id="inds">Industries</h3>`;
   for(const k in M.IND){const I=M.IND[k],ok=M.canBuild(t)&&M.affords(t,I.cost);
@@ -464,6 +482,7 @@ function render(){
     <input id="sa" type="number" min="1" value="${pick?.amt??10}" style="width:90px" aria-label="Amount">
     <button class="s" id="spick">${pick?'Pick again':'Pick destination'}</button></div>`;
   if(pick)h+=shipPreview();
+  h+=routesHtml(t);
   side.innerHTML=h+logHtml();
   if(pick)document.getElementById('sg').value=pick.good;
   bindSide();
@@ -474,11 +493,23 @@ function shipPreview(){
   if(!rt)return`<p class="warn">No land route to (${to.c},${to.r}).</p>`;
   const arrives=pick.good==='people'?pick.amt:pick.amt*rt.keep;
   return`<div class="ind"><p>To (${to.c},${to.r}) along ${rt.path.length-1} tiles, travel cost ${rt.cost}.</p>
-    <p>Takes <b>${rt.turns}</b> turn${rt.turns>1?'s':''}. ${pick.good==='people'?'Everyone arrives, carrying up to 3 turns of food from here.':`<b>${f(arrives)}</b> of ${pick.amt} arrive (${pct(1-rt.keep)} lost on the way).`}</p>
-    <div class="row"><button id="sgo">Send</button><button class="s" id="sx">Cancel</button></div></div>`;
+    <p>Takes <b>${rt.turns}</b> turn${rt.turns>1?'s':''}. ${pick.good==='people'?'Everyone arrives, carrying up to 3 turns of grain from here.':`<b>${f(arrives)}</b> of ${pick.amt} arrive (${pct(1-rt.keep)} lost on the way).`}</p>
+    <div class="row"><label><input type="checkbox" id="srep" ${pick.rep?'checked':''} style="min-height:auto;width:20px;height:20px;vertical-align:middle"> Repeat every</label>
+      <input id="severy" type="number" min="1" value="${pick.every??3}" style="width:70px" aria-label="Repeat every how many turns"> turns</div>
+    ${pick.rep?`<div class="row"><span>Keep at least</span><input id="sres" type="number" min="0" value="${pick.reserve??0}" style="width:80px" aria-label="Reserve to keep at home"><span>at home</span></div>
+      <p class="mute">Sends up to ${pick.amt} now, then every ${pick.every??3} turns, but only what is above the amount kept at home.</p>`:''}
+    <div class="row"><button id="sgo">${pick.rep?'Schedule':'Send'}</button><button class="s" id="sx">Cancel</button></div></div>`;
+}
+const gname=g=>g==='people'?'people':M.GOODS[g].name.toLowerCase();
+function routesHtml(t){
+  const rs=(G.routes||[]).filter(d=>d.from===t.id||d.to===t.id);
+  if(!rs.length)return'';
+  return`<h3 id="routes">Regular deliveries</h3>`+rs.map(d=>{const a=G.tiles[d.from],b=G.tiles[d.to],out=d.from===t.id;
+    return`<div class="ind"><div class="row"><span class="n"><b>${f(d.amt)} ${gname(d.good)}</b> ${out?`to (${b.c},${b.r})`:`from (${a.c},${a.r})`} every ${d.every} turn${d.every>1?'s':''}</span><button class="s" data-u="${d.id}">Stop</button></div>
+      <p>${d.reserve?`Keeps at least ${f(d.reserve)} at (${a.c},${a.r}). `:''}Next send on turn ${d.next}. Sent ${d.sent} time${d.sent===1?'':'s'}.${d.skipped?' <span class="warn">Last send skipped: not enough above the reserve.</span>':''}</p></div>`}).join('');
 }
 const intro=()=>`<h2>Your tribe</h2><p>Click the camp outlined in orange to manage it. Each hex has terrain, resources and people.</p>
-  <p class="mute">Farmers grow grain, hunters bring meat and pelts, miners quarry stone and lumberjacks cut wood. Everyone eats one food a turn and needs shelter and clothing, which they make themselves from wood and pelts if they are fed. Keep a camp fully supplied for ${M.WELL_TURNS} turns to unlock industries. Send settlers to new hexes to spread out.</p>
+  <p class="mute">Farmers grow grain, hunters bring pelts, miners quarry stone and lumberjacks cut wood. Everyone eats one grain a turn and needs shelter and clothing, which they make themselves from wood and pelts if they are fed. Keep a camp fully supplied for ${M.WELL_TURNS} turns to unlock industries. Send settlers to new hexes to spread out.</p>
   <button class="s" id="goto">Go to my camp</button> <button class="s" id="newg">New map</button>`+logHtml();
 const logHtml=()=>`<h3>Chronicle</h3><ul id="log">${G.log.map(m=>`<li>${m}</li>`).join('')||'<li>The tribe makes camp.</li>'}</ul>`;
 
@@ -490,8 +521,14 @@ function bindSide(){
   if($('spick'))$('spick').onclick=()=>{pick={from:sel.id,good:$('sg').value,amt:+$('sa').value||0,to:null};render()};
   if($('sg'))$('sg').onchange=()=>{if(pick){pick.good=$('sg').value;render()}};
   if($('sa'))$('sa').onchange=()=>{if(pick){pick.amt=+$('sa').value||0;render()}};
+  if($('srep'))$('srep').onchange=()=>{pick.rep=$('srep').checked;render()};
+  if($('severy'))$('severy').onchange=()=>{pick.every=Math.max(1,+$('severy').value||1);render()};
+  if($('sres'))$('sres').onchange=()=>{pick.reserve=Math.max(0,+$('sres').value||0);render()};
+  side.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>{M.unschedule(G,+b.dataset.u);G.log.unshift(`Turn ${G.turn}: stopped a regular delivery.`);save();draw();render()});
   if($('sgo'))$('sgo').onclick=()=>{const a=G.tiles[pick.from],b=G.tiles[pick.to];
-    if(M.ship(G,a,b,pick.good,pick.amt))G.log.unshift(`Turn ${G.turn}: sent ${pick.good==='people'?'settlers':M.GOODS[pick.good].name.toLowerCase()} from (${a.c},${a.r}) to (${b.c},${b.r}).`);
+    if(pick.rep){const d=M.schedule(G,a,b,pick.good,pick.amt,pick.every??3,pick.reserve??0);
+      if(d){const log=[];M.runDelivery(G,d,log);G.log.unshift(...log.map(m=>`Turn ${G.turn}: ${m}`),`Turn ${G.turn}: scheduled ${f(pick.amt)} ${gname(pick.good)} from (${a.c},${a.r}) to (${b.c},${b.r}) every ${d.every} turns.`)}}
+    else if(M.ship(G,a,b,pick.good,pick.amt))G.log.unshift(`Turn ${G.turn}: sent ${pick.good==='people'?'settlers':M.GOODS[pick.good].name.toLowerCase()} from (${a.c},${a.r}) to (${b.c},${b.r}).`);
     pick=null;sel=a;save();draw();render()};
   if($('sx'))$('sx').onclick=()=>{pick=null;draw();render()};
   if($('goto'))$('goto').onclick=()=>{sel=G.tiles[G.start];focus(sel);render()};
@@ -508,12 +545,12 @@ const TUT=[
   {t:'The map',x:`Every hex has a terrain: grassland, steppe, forest, hills, mountains, marsh or lake. Terrain decides what can be gathered there, how many people it can hold, and how hard it is to cross. Lakes cannot be crossed.`,do:'Hover over a few hexes to see their resources.'},
   {t:'Map views',x:`The buttons on the map switch views. Grain, Game, Stone and Timber show how rich each hex is (up to three dots). Travel cost shows how slow each terrain is.`,do:'Try a map view now.',on:'mode',hl:'#modes'},
   {t:'Your camp',x:`Your camp is the hex outlined in orange with a hut. The number is its population. It is selected now, and the panel on the right shows its details.`,do:'Click your camp if the panel shows another hex.',on:'camp'},
-  {t:'Needs',x:`Each person eats 1 food a turn (grain or meat) and needs 1 shelter and 1 clothing. When they are fed, people make shelter from wood and clothing from pelts on their own, which takes time away from work. Hungry people work less and die off. Fully supplied people have children.`,hl:'#needs'},
-  {t:'Workers',x:`Everyone works. Farmers grow grain, hunters bring meat and pelts, miners quarry stone and lumberjacks cut wood. Output depends on the hex's richness and falls off when too many people share one job.`,do:'Move one farmer to lumberjacks: press − on Farmers, then + on Lumberjacks.',on:'job',hl:'#jobs'},
+  {t:'Needs',x:`Each person eats 1 grain a turn and needs 1 shelter and 1 clothing. When they are fed, people make shelter from wood and clothing from pelts on their own, which takes time away from work. Hungry people work less and die off. Fully supplied people have children.`,hl:'#needs'},
+  {t:'Workers',x:`Everyone works. Farmers grow grain, hunters bring pelts, miners quarry stone and lumberjacks cut wood. Output depends on the hex's richness and falls off when too many people share one job.`,do:'Move one farmer to lumberjacks: press − on Farmers, then + on Lumberjacks.',on:'job',hl:'#jobs'},
   {t:'End the turn',x:`When the jobs look right, end the turn. Workers produce, everyone eats, stores spoil a little and the population changes.`,do:'Press End turn (or Enter).',on:'turn',hl:'#end'},
-  {t:'The stockpile',x:`The stockpile shows what the camp holds, with last turn's output beside it in grey. Meat spoils fast and grain keeps. Watch food, wood and pelts: wood and pelts usually run short first.`,hl:'#stock'},
+  {t:'The stockpile',x:`The stockpile shows what the camp holds, with last turn's output beside it in grey. Grain keeps well. Watch grain, wood and pelts: wood and pelts usually run short first.`,hl:'#stock'},
   {t:'Industries',x:`A camp that stays fully supplied for 2 turns can spend surplus on industries. A flint knapper makes tools, a spear maker makes weapons, hut builders make shelter and room for more people, and a tannery stretches pelts. Move idle people or farmers into Artisans to staff them.`,hl:'#inds'},
-  {t:'Spread out',x:`Under "Send goods or settlers", pick People or a good and an amount, press Pick destination and click a hex. The route follows the cheapest terrain. Settlers carry 3 turns of food and start a new camp. Goods lose 3% per point of travel cost on the way.`,hl:'#ship'},
+  {t:'Spread out',x:`Under "Send goods or settlers", pick People or a good and an amount, press Pick destination and click a hex. The route follows the cheapest terrain. Settlers carry 3 turns of grain and start a new camp. Goods lose 3% per point of travel cost on the way. Tick Repeat to set up a regular delivery, for example grain to a new camp every 2 turns, with a reserve kept at home.`,hl:'#ship'},
   {t:'You are ready',x:`Balance food first, then wood and pelts, then build industries and spread out. You can reopen this tutorial any time from the Tutorial button at the top, and Help explains every number in production and consumption.`},
 ];
 let tut=-1;
@@ -562,7 +599,7 @@ function helpHtml(){
       <p><b>Equipment:</b> tools and weapons in the stockpile equip workers one each. If there are 10 tools for 20 equipped jobs, half the bonus applies.</p>
       <p><b>Vigor:</b> time spent crafting comes straight off work time. Hunger cuts it further: a camp with no food still works at ${pct(R.hungryWork)}.</p>`],
     ['cons','Consumption',`<table><tr><th>Need</th><th>Per person per turn</th><th>Made by people themselves from</th><th>Time per unit</th></tr>
-      <tr><td>Food</td><td>${M.NEEDS.food}</td><td>${M.FOOD.map(lc).join(' then ')}, eaten in that order</td><td>none</td></tr>
+      <tr><td>Food</td><td>${M.NEEDS.food}</td><td>${M.FOOD.map(lc).join(', ')} (grown, not made)</td><td>none</td></tr>
       ${Object.entries(M.CRAFT).map(([k,c])=>`<tr><td>${M.GOODS[k].name}</td><td>${M.NEEDS[k]} held</td><td>${list(c.in)}</td><td>${f(c.labor)} person-turns</td></tr>`).join('')}</table>
       <p>Shelter and clothing are kept in stock. People top them up only as far as their food allows: half fed means half the crafting. At most ${pct(R.craftMax)} of the camp's time goes to crafting.</p>
       <h3>Spoilage and wear per turn</h3><table><tr>${Object.values(M.GOODS).map(g=>`<th>${g.name}</th>`).join('')}</tr><tr>${Object.values(M.GOODS).map(g=>`<td>${pct(g.spoil)}</td>`).join('')}</tr></table>`],
@@ -570,10 +607,10 @@ function helpHtml(){
       <li><b>Hunger:</b> each turn ${pct(R.starve)} of the people who went unfed die.</li>
       <li><b>Exposure:</b> under 60% shelter or clothing costs ${pct(R.exposure)} of people a turn.</li>
       <li><b>Capacity</b> by terrain: ${Object.values(M.TERRAIN).filter(T=>T.cap).map(T=>`${T.name.toLowerCase()} ${T.cap}`).join(', ')}.</li>
-      <li>Newborns join farming, or hunting where game is richer than grain.</li></ul>`],
+      <li>Newborns join farming, or hunting where no grain grows.</li></ul>`],
     ['ind','Industries',`<p>Unlocked after ${M.WELL_TURNS} turns with food at 100% and shelter and clothing at 95% or more. Staff them by moving people to Artisans.</p>
       <table><tr><th>Industry</th><th>Build cost</th><th>Artisans</th><th>Each artisan turns</th><th>Into</th></tr>${Object.values(M.IND).map(I=>`<tr><td>${I.name}</td><td>${list(I.cost)}</td><td>${I.staff}</td><td>${list(I.in)}</td><td>${list(I.out)}${I.cap?`, +${I.cap} capacity`:''}</td></tr>`).join('')}</table>`],
-    ['move','Transport',`<p>Shipments take the cheapest route by travel cost and cover ${R.speed} points a turn. Goods lose ${pct(R.loss)} per point of cost. People never get lost, and they carry 3 turns of food.</p>
+    ['move','Transport',`<p>Shipments take the cheapest route by travel cost and cover ${R.speed} points a turn. Goods lose ${pct(R.loss)} per point of cost. People never get lost, and they carry 3 turns of grain.</p><p><b>Regular deliveries</b> send up to a set amount every N turns, starting the turn you set them up. They only send what is above the reserve you keep at home, and skip a turn when there isn't enough. Stop them from either camp's panel. Camps on land with no grain need a grain delivery to survive.</p>
       <table><tr>${Object.values(M.TERRAIN).map(T=>`<th>${T.name}</th>`).join('')}</tr><tr>${Object.values(M.TERRAIN).map(T=>`<td>${isFinite(T.move)?T.move:'blocked'}</td>`).join('')}</tr></table>`],
     ['camp','This camp',campHelp()],
   ];
@@ -591,7 +628,10 @@ addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===document.body){doc
 function save(){} // state kept via claude.hot snapshot below
 window.claude?.hot?.snapshot?.(()=>({G,sel:sel?.id??null,tut}));
 function start(d){
-  G=d.G||M.newGame();sel=d.sel!=null?G.tiles[d.sel]:G.tiles[G.start];pick=null;
+  G=d.G||M.newGame();
+  G.routes=G.routes||[];
+  for(const t of G.tiles){if('meat' in t.stock){t.stock.grain+=t.stock.meat;delete t.stock.meat}delete t.last.meat}
+  for(const x of G.ships)if(x.good==='meat')x.good='grain';sel=d.sel!=null?G.tiles[d.sel]:G.tiles[G.start];pick=null;
   cam.z=cv.clientWidth<600?.8:1;focus(G.tiles[G.start]);render();
   let seen=null;try{seen=localStorage.getItem('sahm-tut')}catch(e){}
   tutShow(d.tut!=null?d.tut:seen?-1:0);
