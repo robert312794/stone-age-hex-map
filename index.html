@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stone age hex map</title>
-<meta name="claude:search" content="A browser prototype of a turn-based stone age strategy map built from hexagonal tiles. Each tile has terrain, resource richness and a population of workers who farm, hunt, mine and cut wood, make their own shelter and clothing, and invest surplus in small industries. Goods travel between tiles along routes slowed by terrain. Includes a step-by-step tutorial. Resembles a cross between a grand strategy economy game and a hex board game.">
+<meta name="claude:search" content="A browser prototype of a turn-based stone age strategy map built from hexagonal tiles. Each tile has terrain, resource richness and a population of workers who farm, hunt, mine and cut wood, make their own shelter and clothing, and invest surplus in small industries. Goods travel between tiles along routes slowed by terrain. Includes a step-by-step tutorial and a help menu explaining production and consumption. Resembles a cross between a grand strategy economy game and a hex board game.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans+SC:wght@700;800&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -29,6 +29,19 @@ canvas{display:block;width:100%;height:100%;cursor:pointer}
 #modes button{min-height:34px;padding:4px 10px;font-size:14px;background:#2b2118d9;color:#efe4cf}
 #modes button[aria-pressed=true]{background:var(--acc);color:#1b1206}
 #tip{position:absolute;pointer-events:none;background:#2b2118ee;color:#efe4cf;padding:6px 10px;border-radius:6px;font-size:14px;display:none;max-width:240px}
+dialog#help{width:min(760px,calc(100% - 24px));max-height:calc(100vh - 40px);border:0;border-radius:14px;padding:0;background:var(--panel);color:var(--ink);box-shadow:0 20px 60px #000a}
+dialog#help::backdrop{background:#000a}
+#help .hd{position:sticky;top:0;display:flex;align-items:center;gap:10px;padding:12px 18px;background:#2b2118;color:#efe4cf;z-index:1}
+#help .hd h2{flex:1;color:#efe4cf;font-size:26px}
+#help nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px 18px;border-bottom:1px solid var(--line)}
+#help nav a{color:var(--ink);font-size:14px;padding:4px 10px;border:1px solid var(--line);border-radius:20px;text-decoration:none}
+#help section{padding:4px 18px 10px;overflow-x:auto}
+#help p,#help li{font-size:15px;max-width:68ch}
+#help table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}
+#help th,#help td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+#help th{color:var(--mute);font-weight:700}
+#help .f{background:var(--bg);border-left:4px solid var(--acc);padding:8px 12px;border-radius:6px;font-size:15px}
+#help .bars .row{font-size:14px}#help .bars .bar{height:14px}#help .bars .bar i{background:var(--acc)}
 #tut{position:absolute;left:10px;bottom:10px;width:min(360px,calc(100% - 20px));background:var(--panel);color:var(--ink);border:2px solid var(--acc);border-radius:12px;padding:12px 14px;box-shadow:0 8px 24px #0006}
 #tut h2{font-size:20px}#tut p{margin:6px 0;font-size:15px}#tut .do{color:var(--acc);font-weight:700}
 #tut .row{justify-content:flex-end;flex-wrap:wrap}#tut .step{flex:1;color:var(--mute);font-size:14px}
@@ -58,6 +71,7 @@ select,input{font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;borde
 <header>
   <h1>Stone age hex map</h1>
   <div class="tot" id="tot"></div>
+  <button class="s" id="helpb">Help</button>
   <button class="s" id="tutb">Tutorial</button>
   <button id="end">End turn</button>
 </header>
@@ -67,6 +81,7 @@ select,input{font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;borde
     <div id="modes"></div>
     <div id="tip"></div>
     <div id="hint">Drag to pan, scroll to zoom, click a tile</div>
+    <dialog id="help" aria-label="How production and consumption work"></dialog>
     <div id="tut" role="dialog" aria-label="Tutorial" hidden></div>
   </div>
   <aside id="side"></aside>
@@ -126,6 +141,17 @@ const MODEL = (() => {
               desc:'Cured hides make 2.5 clothing per pelt instead of 1.'},
   };
   const WELL_TURNS = 2; // turns of full supply before a tile can build
+  // Tunable rule numbers used by the turn logic (and shown in the help menu).
+  const RULES = {
+    craftMax:.4,   // most of a camp's time that can go to making its own shelter and clothing
+    hungryWork:.4, // share of normal output a completely unfed camp still manages
+    growth:.06,    // population growth per turn when fully supplied and far below capacity
+    starve:.3,     // share of the unfed who die each turn
+    exposure:.02,  // share lost each turn when shelter or clothing covers under 60%
+    loss:.03,      // cargo lost per point of travel cost
+    speed:3,       // points of travel cost covered per turn
+    crowd:[20,20], // diminishing returns: half-output point = crowd[0] + crowd[1] × richness workers
+  };
 
   // ---------- map ----------
   function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -179,7 +205,7 @@ const MODEL = (() => {
   // output of n workers: diminishing returns as a tile gets crowded
   function jobOutput(t,j,n,equip){
     const J=JOBS[j];if(!J.res||!n)return{};
-    const r=RICH[t.rich[J.res]], k=20+20*t.rich[J.res];
+    const r=RICH[t.rich[J.res]], k=RULES.crowd[0]+RULES.crowd[1]*t.rich[J.res];
     const eff=n/(1+n/k)*r*(1+(J.bonus||0)*equip);
     return Object.fromEntries(Object.entries(J.out).map(([g,v])=>[g,v*eff]));
   }
@@ -204,13 +230,13 @@ const MODEL = (() => {
     for(const[k,c]of Object.entries(CRAFT)){
       let want=Math.max(0,P*NEEDS[k]*1.05-S[k]);
       for(const[g,v]of Object.entries(c.in))want=Math.min(want,S[g]/v);
-      want=Math.min(want*foodRatio,(P*.4-labor)/c.labor);
+      want=Math.min(want*foodRatio,(P*RULES.craftMax-labor)/c.labor);
       if(want<=0)continue;
       for(const[g,v]of Object.entries(c.in))S[g]-=want*v;
       add(k,want);labor+=want*c.labor;
     }
     // 2. Workers produce. Hunger and time spent crafting both cut output.
-    const vigor=(1-labor/P)*(.4+.6*foodRatio);
+    const vigor=(1-labor/P)*(RULES.hungryWork+(1-RULES.hungryWork)*foodRatio);
     const toolsNeed={tools:0,weapons:0};
     for(const j in JOBS)if(JOBS[j].boost)toolsNeed[JOBS[j].boost]+=t.jobs[j];
     for(const j in JOBS){
@@ -234,9 +260,9 @@ const MODEL = (() => {
     for(const k in S)S[k]=Math.max(0,S[k]*(1-GOODS[k].spoil));
     // 6. Population change.
     const{food,shelter,clothing}=t.sat, cap=tileCap(t);
-    if(food<.99)t.grow-=P*(1-food)*.3;
-    else t.grow+=P*.06*((shelter+clothing)/2)**2*Math.max(-.5,1-P/cap);
-    if(shelter<.6||clothing<.6)t.grow-=P*.02;
+    if(food<.99)t.grow-=P*(1-food)*RULES.starve;
+    else t.grow+=P*RULES.growth*((shelter+clothing)/2)**2*Math.max(-.5,1-P/cap);
+    if(shelter<.6||clothing<.6)t.grow-=P*RULES.exposure;
     const d=Math.trunc(t.grow);t.grow-=d;
     if(d>0){t.pop+=d;const j=t.rich.grain>=t.rich.game?'farmer':'hunter';t.jobs[j]+=d;log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) grew by ${d}.`)}
     if(d<0){removePeople(t,-d);log.push(`${TERRAIN[t.t].name} (${t.c},${t.r}) lost ${-d} people${food<.99?' to hunger':' to exposure'}.`)}
@@ -253,7 +279,7 @@ const MODEL = (() => {
 
   // ---------- transport ----------
   // Cheapest path by terrain move cost. Each point of cost loses 3% of cargo; 3 points per turn.
-  const LOSS=.03, SPEED=3;
+  const LOSS=RULES.loss, SPEED=RULES.speed;
   function route(g,a,b){
     const dist=new Map([[a.id,0]]),prev=new Map(),open=[a];
     while(open.length){
@@ -297,7 +323,7 @@ const MODEL = (() => {
     return log;
   }
 
-  return{TERRAIN,RES,GOODS,JOBS,IND,NEEDS,CRAFT,RICH,WELL_TURNS,newGame,neighbors,tileAt,idle,setJob,jobOutput,tileCap,canBuild,affords,build,route,ship,endTurn,artisanSlots};
+  return{TERRAIN,RES,GOODS,JOBS,IND,NEEDS,CRAFT,RICH,WELL_TURNS,RULES,FOOD,newGame,neighbors,tileAt,idle,setJob,jobOutput,tileCap,canBuild,affords,build,route,ship,endTurn,artisanSlots};
 })();
 </script>
 
@@ -488,7 +514,7 @@ const TUT=[
   {t:'The stockpile',x:`The stockpile shows what the camp holds, with last turn's output beside it in grey. Meat spoils fast and grain keeps. Watch food, wood and pelts: wood and pelts usually run short first.`,hl:'#stock'},
   {t:'Industries',x:`A camp that stays fully supplied for 2 turns can spend surplus on industries. A flint knapper makes tools, a spear maker makes weapons, hut builders make shelter and room for more people, and a tannery stretches pelts. Move idle people or farmers into Artisans to staff them.`,hl:'#inds'},
   {t:'Spread out',x:`Under "Send goods or settlers", pick People or a good and an amount, press Pick destination and click a hex. The route follows the cheapest terrain. Settlers carry 3 turns of food and start a new camp. Goods lose 3% per point of travel cost on the way.`,hl:'#ship'},
-  {t:'You are ready',x:`Balance food first, then wood and pelts, then build industries and spread out. You can reopen this tutorial any time from the Tutorial button at the top.`},
+  {t:'You are ready',x:`Balance food first, then wood and pelts, then build industries and spread out. You can reopen this tutorial any time from the Tutorial button at the top, and Help explains every number in production and consumption.`},
 ];
 let tut=-1;
 const tutEl=document.getElementById('tut');
@@ -507,6 +533,59 @@ function tutShow(i){
 function tutEvent(ev){if(tut>=0&&TUT[tut].on===ev)tutShow(tut+1)}
 function tutHl(scroll){const s=TUT[tut];if(!s?.hl)return;const e=document.querySelector(s.hl);if(!e)return;e.classList.add('hl');if(scroll)e.scrollIntoView?.({block:'nearest',behavior:'smooth'})}
 document.getElementById('tutb').onclick=()=>tutShow(0);
+
+// ---------- help menu: built from the model's own tables so it always matches the rules ----------
+const helpEl=document.getElementById('help');
+const lc=g=>M.GOODS[g].name.toLowerCase();
+const list=o=>Object.entries(o).map(([g,v])=>`${f(v)} ${lc(g)}`).join(' + ');
+function campHelp(){
+  const t=sel;if(!t?.pop)return`<p>Select one of your camps on the map to see its numbers here.</p>`;
+  const need={tools:0,weapons:0};for(const j in M.JOBS)if(M.JOBS[j].boost)need[M.JOBS[j].boost]+=t.jobs[j];
+  const rows=Object.keys(M.JOBS).filter(j=>M.JOBS[j].res&&t.jobs[j]).map(j=>{const b=M.JOBS[j].boost,eq=Math.min(1,t.stock[b]/Math.max(1,need[b]));
+    return`<tr><td>${M.JOBS[j].name}</td><td>${t.jobs[j]}</td><td>${'●'.repeat(t.rich[M.JOBS[j].res])}</td><td>${pct(eq)}</td><td>${list(M.jobOutput(t,j,t.jobs[j],eq))}</td></tr>`}).join('');
+  const food=M.FOOD.reduce((a,k)=>a+Object.entries(M.JOBS).reduce((s,[j])=>s+(M.jobOutput(t,j,t.jobs[j],0)[k]||0),0),0);
+  return`<p>Camp at (${t.c},${t.r}) on ${M.TERRAIN[t.t].name.toLowerCase()}, ${t.pop} people. Full-strength output before hunger and crafting time:</p>
+    <table><tr><th>Job</th><th>Workers</th><th>Richness</th><th>Equipped</th><th>Makes per turn</th></tr>${rows}</table>
+    <p class="f">Food made about <b>${f(food)}</b> a turn against <b>${t.pop}</b> eaten. ${food>=t.pop?'<span class="ok">Surplus.</span>':'<span class="warn">Shortfall: move people into farming or hunting.</span>'}</p>`;
+}
+function helpHtml(){
+  const R=M.RULES, ex=n=>n/(1+n/(R.crowd[0]+R.crowd[1]*2));
+  const crowd=[5,10,20,40,80].map(n=>`<div class="row"><span style="width:7em">${n} farmers</span><div class="bar"><i style="width:${ex(n)/ex(80)*100}%"></i></div><span class="v">${f(ex(n)*M.JOBS.farmer.out.grain)}</span></div>`).join('');
+  const sec=[
+    ['turn','The turn',`<ol><li>People craft their own shelter and clothing.</li><li>Workers gather from the land.</li><li>Artisans run industries.</li><li>Everyone eats.</li><li>Stores spoil and wear out.</li><li>The population grows or shrinks.</li><li>Shipments that are due arrive.</li></ol>`],
+    ['prod','Production',`<p>Each worker gathers one kind of resource from their hex. How much depends on three things: the hex's richness, how crowded the job is, and whether workers have equipment.</p>
+      <p class="f">Output = base × richness × crowding × equipment × vigor</p>
+      <table><tr><th>Job</th><th>Gathers</th><th>Base per worker</th><th>Equipment</th></tr>${Object.entries(M.JOBS).filter(([,J])=>J.res).map(([,J])=>`<tr><td>${J.name}</td><td>${M.RES[J.res]}</td><td>${list(J.out)}</td><td>${lc(J.boost)}: +${pct(J.bonus)}</td></tr>`).join('')}</table>
+      <p><b>Richness</b> (the dots on a hex) multiplies output: ${M.RICH.map((v,i)=>`${i} dots ×${v}`).join(', ')}. With no dots, that job is impossible on the hex.</p>
+      <p><b>Crowding:</b> each extra worker on the same job adds a little less. On a 2-dot hex, the farming output of N farmers (grain per turn) looks like this:</p><div class="bars">${crowd}</div>
+      <p>Spread people across jobs and across hexes rather than piling them into one.</p>
+      <p><b>Equipment:</b> tools and weapons in the stockpile equip workers one each. If there are 10 tools for 20 equipped jobs, half the bonus applies.</p>
+      <p><b>Vigor:</b> time spent crafting comes straight off work time. Hunger cuts it further: a camp with no food still works at ${pct(R.hungryWork)}.</p>`],
+    ['cons','Consumption',`<table><tr><th>Need</th><th>Per person per turn</th><th>Made by people themselves from</th><th>Time per unit</th></tr>
+      <tr><td>Food</td><td>${M.NEEDS.food}</td><td>${M.FOOD.map(lc).join(' then ')}, eaten in that order</td><td>none</td></tr>
+      ${Object.entries(M.CRAFT).map(([k,c])=>`<tr><td>${M.GOODS[k].name}</td><td>${M.NEEDS[k]} held</td><td>${list(c.in)}</td><td>${f(c.labor)} person-turns</td></tr>`).join('')}</table>
+      <p>Shelter and clothing are kept in stock. People top them up only as far as their food allows: half fed means half the crafting. At most ${pct(R.craftMax)} of the camp's time goes to crafting.</p>
+      <h3>Spoilage and wear per turn</h3><table><tr>${Object.values(M.GOODS).map(g=>`<th>${g.name}</th>`).join('')}</tr><tr>${Object.values(M.GOODS).map(g=>`<td>${pct(g.spoil)}</td>`).join('')}</tr></table>`],
+    ['pop','Population',`<ul><li><b>Growth:</b> a fully fed camp grows up to ${pct(R.growth)} a turn, slowed by missing shelter or clothing and by nearing the hex's capacity. Over capacity, it shrinks.</li>
+      <li><b>Hunger:</b> each turn ${pct(R.starve)} of the people who went unfed die.</li>
+      <li><b>Exposure:</b> under 60% shelter or clothing costs ${pct(R.exposure)} of people a turn.</li>
+      <li><b>Capacity</b> by terrain: ${Object.values(M.TERRAIN).filter(T=>T.cap).map(T=>`${T.name.toLowerCase()} ${T.cap}`).join(', ')}.</li>
+      <li>Newborns join farming, or hunting where game is richer than grain.</li></ul>`],
+    ['ind','Industries',`<p>Unlocked after ${M.WELL_TURNS} turns with food at 100% and shelter and clothing at 95% or more. Staff them by moving people to Artisans.</p>
+      <table><tr><th>Industry</th><th>Build cost</th><th>Artisans</th><th>Each artisan turns</th><th>Into</th></tr>${Object.values(M.IND).map(I=>`<tr><td>${I.name}</td><td>${list(I.cost)}</td><td>${I.staff}</td><td>${list(I.in)}</td><td>${list(I.out)}${I.cap?`, +${I.cap} capacity`:''}</td></tr>`).join('')}</table>`],
+    ['move','Transport',`<p>Shipments take the cheapest route by travel cost and cover ${R.speed} points a turn. Goods lose ${pct(R.loss)} per point of cost. People never get lost, and they carry 3 turns of food.</p>
+      <table><tr>${Object.values(M.TERRAIN).map(T=>`<th>${T.name}</th>`).join('')}</tr><tr>${Object.values(M.TERRAIN).map(T=>`<td>${isFinite(T.move)?T.move:'blocked'}</td>`).join('')}</tr></table>`],
+    ['camp','This camp',campHelp()],
+  ];
+  return`<div class="hd"><h2>How the economy works</h2><button class="s" id="helpx" style="color:#efe4cf">Close</button></div>
+    <nav>${sec.map(([id,t])=>`<a href="#" data-sec="h-${id}">${t}</a>`).join('')}</nav>${sec.map(([id,t,b])=>`<section id="h-${id}"><h3>${t}</h3>${b}</section>`).join('')}`;
+}
+function openHelp(){helpEl.innerHTML=helpHtml();
+  document.getElementById('helpx').onclick=()=>helpEl.close();
+  helpEl.querySelectorAll('[data-sec]').forEach(a=>a.onclick=e=>{e.preventDefault();document.getElementById(a.dataset.sec).scrollIntoView({block:'start'})});
+  helpEl.showModal?helpEl.showModal():helpEl.setAttribute('open','');}
+helpEl.addEventListener('click',e=>{if(e.target===helpEl)helpEl.close()});
+document.getElementById('helpb').onclick=openHelp;
 addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===document.body){document.getElementById('end').click()}if(e.key==='Escape'&&pick){pick=null;draw();render()}});
 
 function save(){} // state kept via claude.hot snapshot below

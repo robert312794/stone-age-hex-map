@@ -9,6 +9,7 @@ Open `index.html` in any browser. There is no build step.
 ## What's in it
 
 - A step-by-step tutorial that opens on first play and can be reopened from the Tutorial button.
+- A Help menu that explains production, consumption, population, industries and transport. It is generated from the model tables, so it stays in sync with the rules.
 
 - A random 24×16 hex map with 7 terrain types. Each tile has a richness of 0 to 3 for grain, game, stone and timber.
 - Terrain sets each tile's population capacity and travel cost.
@@ -19,5 +20,5 @@ Open `index.html` in any browser. There is no build step.
 
 ## Code layout
 
-- **Model:** the first `<script>` block in `index.html` (`MODEL`). It holds the data tables (`TERRAIN`, `GOODS`, `JOBS`, `CRAFT`, `IND`) and the pure turn rules, and it never touches the DOM. Add content or rebalance the game there.
+- **Model:** the first `<script>` block in `index.html` (`MODEL`). It holds the data tables (`TERRAIN`, `GOODS`, `JOBS`, `CRAFT`, `IND`, `RULES`) and the pure turn rules, and it never touches the DOM. Add content or rebalance the game there.
 - **View:** the second `<script>` block. It draws the canvas and the side panel.
