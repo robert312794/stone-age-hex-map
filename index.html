@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stone age hex map</title>
-<meta name="claude:search" content="A browser prototype of a turn-based stone age strategy map built from hexagonal tiles. Each tile has terrain, resource richness and a population of workers who farm, hunt, mine and cut wood, make their own shelter and clothing, and invest surplus in small industries. Goods travel between tiles along routes slowed by terrain. Resembles a cross between a grand strategy economy game and a hex board game.">
+<meta name="claude:search" content="A browser prototype of a turn-based stone age strategy map built from hexagonal tiles. Each tile has terrain, resource richness and a population of workers who farm, hunt, mine and cut wood, make their own shelter and clothing, and invest surplus in small industries. Goods travel between tiles along routes slowed by terrain. Includes a step-by-step tutorial. Resembles a cross between a grand strategy economy game and a hex board game.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans+SC:wght@700;800&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -29,6 +29,11 @@ canvas{display:block;width:100%;height:100%;cursor:pointer}
 #modes button{min-height:34px;padding:4px 10px;font-size:14px;background:#2b2118d9;color:#efe4cf}
 #modes button[aria-pressed=true]{background:var(--acc);color:#1b1206}
 #tip{position:absolute;pointer-events:none;background:#2b2118ee;color:#efe4cf;padding:6px 10px;border-radius:6px;font-size:14px;display:none;max-width:240px}
+#tut{position:absolute;left:10px;bottom:10px;width:min(360px,calc(100% - 20px));background:var(--panel);color:var(--ink);border:2px solid var(--acc);border-radius:12px;padding:12px 14px;box-shadow:0 8px 24px #0006}
+#tut h2{font-size:20px}#tut p{margin:6px 0;font-size:15px}#tut .do{color:var(--acc);font-weight:700}
+#tut .row{justify-content:flex-end;flex-wrap:wrap}#tut .step{flex:1;color:var(--mute);font-size:14px}
+.hl{outline:3px solid var(--acc)!important;outline-offset:3px;border-radius:8px}
+header .s{color:#efe4cf;border-color:#6d5f4c}
 #hint{position:absolute;left:10px;bottom:10px;background:#2b2118d9;color:#efe4cf;padding:6px 10px;border-radius:6px;font-size:14px}
 aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:14px 16px 24px}
 .mute{color:var(--mute);font-size:14px}
@@ -53,6 +58,7 @@ select,input{font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;borde
 <header>
   <h1>Stone age hex map</h1>
   <div class="tot" id="tot"></div>
+  <button class="s" id="tutb">Tutorial</button>
   <button id="end">End turn</button>
 </header>
 <main>
@@ -61,6 +67,7 @@ select,input{font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;borde
     <div id="modes"></div>
     <div id="tip"></div>
     <div id="hint">Drag to pan, scroll to zoom, click a tile</div>
+    <div id="tut" role="dialog" aria-label="Tutorial" hidden></div>
   </div>
   <aside id="side"></aside>
 </main>
@@ -304,7 +311,7 @@ const SQ=Math.sqrt(3), SZ=30;
 const MODES={terrain:'Terrain',pop:'Population',supply:'Supply',grain:'Grain',game:'Game',stone:'Stone',wood:'Timber',move:'Travel cost'};
 document.getElementById('modes').innerHTML=Object.entries(MODES).map(([k,v])=>`<button data-m="${k}" aria-pressed="${k===mode}">${v}</button>`).join('');
 document.getElementById('modes').onclick=e=>{const m=e.target.dataset.m;if(!m)return;mode=m;
-  document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));draw()};
+  document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));draw();tutEvent('mode')};
 
 const center=t=>({x:SZ*SQ*(t.c+.5*(t.r&1))+SZ, y:SZ*1.5*t.r+SZ});
 function hexPath(x,y,s){ctx.beginPath();for(let i=0;i<6;i++){const a=Math.PI/180*(60*i-30);ctx.lineTo(x+s*Math.cos(a),y+s*Math.sin(a))}ctx.closePath()}
@@ -382,7 +389,7 @@ cv.addEventListener('pointerup',e=>{
   const d=drag;drag=null;if(d?.moved)return;
   const b=cv.getBoundingClientRect(),t=toTile(e.clientX-b.left,e.clientY-b.top);if(!t)return;
   if(pick&&t.id!==pick.from){pick.to=t.id;pick.rt=M.route(G,G.tiles[pick.from],t);draw();render();return}
-  sel=t;pick=null;draw();render();
+  sel=t;pick=null;draw();render();if(t.id===G.start)tutEvent('camp');
 });
 cv.addEventListener('wheel',e=>{e.preventDefault();const b=cv.getBoundingClientRect(),px=e.clientX-b.left,py=e.clientY-b.top;
   const z=Math.min(2.5,Math.max(.4,cam.z*(e.deltaY<0?1.12:1/1.12)));cam.x=px-(px-cam.x)*z/cam.z;cam.y=py-(py-cam.y)*z/cam.z;cam.z=z;draw()},{passive:false});
@@ -402,12 +409,12 @@ function render(){
   if(!t.pop){h+=`<p>Nobody lives here.${t.t!=='water'?' Send people from a camp to settle it.':''}</p>`;
     if(pick&&pick.to===t.id)h+=shipPreview();side.innerHTML=h+logHtml();bindSide();return}
   // needs
-  h+=`<h3>Needs of ${t.pop} people</h3>`;
+  h+=`<h3 id="needs">Needs of ${t.pop} people</h3>`;
   h+=['food','shelter','clothing'].map(k=>`<div class="row"><span class="n" style="flex:0 0 80px">${k[0].toUpperCase()+k.slice(1)}</span><div class="bar"><i style="width:${pct(Math.min(1,t.sat[k]))};background:${t.sat[k]<.95?'var(--bad)':'var(--good)'}"></i></div><span class="v">${pct(Math.min(1,t.sat[k]))}</span></div>`).join('');
   h+=t.well>=M.WELL_TURNS?`<p class="ok">Well supplied: surplus can go into industries.</p>`:`<p class="mute">Fully supplied for ${t.well} of ${M.WELL_TURNS} turns needed to build industries.</p>`;
   // jobs
   const idle=M.idle(t);
-  h+=`<h3>Workers <span class="mute">${idle} idle</span></h3>`;
+  h+=`<h3 id="jobs">Workers <span class="mute">${idle} idle</span></h3>`;
   for(const j in M.JOBS){
     const J=M.JOBS[j],can=J.res?t.rich[J.res]>0:M.artisanSlots(t)>0;
     const out=J.res?Object.entries(M.JOBS[j].out).map(([g])=>M.GOODS[g].name).join(', '):`${M.artisanSlots(t)} workshop places`;
@@ -417,16 +424,16 @@ function render(){
       <button class="s" data-j="${j}" data-d="1" ${!can||!idle?'disabled':''} aria-label="One more ${J.name}">+</button><button class="s" data-j="${j}" data-d="5" ${!can||!idle?'disabled':''} aria-label="5 more ${J.name}">+5</button></div>`;
   }
   // stock
-  h+=`<h3>Stockpile <span class="mute">made last turn</span></h3><div class="grid2">`+Object.keys(M.GOODS).map(k=>`<div class="row"><span class="n">${M.GOODS[k].name}</span><span class="v">${f(t.stock[k])}</span><span class="mute" style="min-width:3em;text-align:right">${t.last[k]?'+'+f(t.last[k]):''}</span></div>`).join('')+`</div>`;
+  h+=`<h3 id="stock">Stockpile <span class="mute">made last turn</span></h3><div class="grid2">`+Object.keys(M.GOODS).map(k=>`<div class="row"><span class="n">${M.GOODS[k].name}</span><span class="v">${f(t.stock[k])}</span><span class="mute" style="min-width:3em;text-align:right">${t.last[k]?'+'+f(t.last[k]):''}</span></div>`).join('')+`</div>`;
   const food=t.stock.grain+t.stock.meat;
   h+=`<p class="mute">Food lasts ${(food/t.pop).toFixed(1)} turns at no new harvest. Meat spoils fast, grain keeps.</p>`;
   // industries
-  h+=`<h3>Industries</h3>`;
+  h+=`<h3 id="inds">Industries</h3>`;
   for(const k in M.IND){const I=M.IND[k],ok=M.canBuild(t)&&M.affords(t,I.cost);
     h+=`<div class="ind"><div class="row"><b class="n">${I.name}${t.ind[k]?` × ${t.ind[k]}`:''}</b><button class="s" data-b="${k}" ${ok?'':'disabled'}>Build</button></div>
       <p>${I.desc}</p><p>Costs ${Object.entries(I.cost).map(([g,v])=>`${v} ${M.GOODS[g].name.toLowerCase()}`).join(', ')}. Uses ${Object.entries(I.in).map(([g,v])=>`${v} ${M.GOODS[g].name.toLowerCase()}`).join(' + ')} per artisan, ${I.staff} artisans.</p></div>`}
   // shipping
-  h+=`<h3>Send goods or settlers</h3>
+  h+=`<h3 id="ship">Send goods or settlers</h3>
     <div class="row"><select id="sg" aria-label="What to send"><option value="people">People</option>${Object.keys(M.GOODS).map(k=>`<option value="${k}">${M.GOODS[k].name}</option>`).join('')}</select>
     <input id="sa" type="number" min="1" value="${pick?.amt??10}" style="width:90px" aria-label="Amount">
     <button class="s" id="spick">${pick?'Pick again':'Pick destination'}</button></div>`;
@@ -450,7 +457,8 @@ const intro=()=>`<h2>Your tribe</h2><p>Click the camp outlined in orange to mana
 const logHtml=()=>`<h3>Chronicle</h3><ul id="log">${G.log.map(m=>`<li>${m}</li>`).join('')||'<li>The tribe makes camp.</li>'}</ul>`;
 
 function bindSide(){
-  side.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{M.setJob(sel,b.dataset.j,sel.jobs[b.dataset.j]+ +b.dataset.d);save();render()});
+  if(tut>=0)setTimeout(()=>tutHl(false));
+  side.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{M.setJob(sel,b.dataset.j,sel.jobs[b.dataset.j]+ +b.dataset.d);save();render();if(b.dataset.j==='lumber'&&+b.dataset.d>0)tutEvent('job');});
   side.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{if(M.build(sel,b.dataset.b)){G.log.unshift(`Turn ${G.turn}: built a ${M.IND[b.dataset.b].name.toLowerCase()} at (${sel.c},${sel.r}).`);save();render()}});
   const $=id=>document.getElementById(id);
   if($('spick'))$('spick').onclick=()=>{pick={from:sel.id,good:$('sg').value,amt:+$('sa').value||0,to:null};render()};
@@ -465,14 +473,49 @@ function bindSide(){
 }
 function focus(t){const{x,y}=center(t);cam.x=cv.clientWidth/2-x*cam.z;cam.y=cv.clientHeight/2-y*cam.z;draw()}
 
-document.getElementById('end').onclick=()=>{M.endTurn(G);pick=null;save();draw();render()};
+document.getElementById('end').onclick=()=>{M.endTurn(G);pick=null;save();draw();render();tutEvent('turn')};
+
+// ---------- tutorial ----------
+// Each step: title, text, optional 'do' (what to try), 'on' (event that moves to the next step), 'hl' (selector to highlight).
+const TUT=[
+  {t:'Welcome, chieftain',x:`Your tribe of 40 has made camp in a stone age land. Your job is to keep them fed, clothed and sheltered, grow the tribe and spread across the map. This tutorial takes about two minutes.`},
+  {t:'The map',x:`Every hex has a terrain: grassland, steppe, forest, hills, mountains, marsh or lake. Terrain decides what can be gathered there, how many people it can hold, and how hard it is to cross. Lakes cannot be crossed.`,do:'Hover over a few hexes to see their resources.'},
+  {t:'Map views',x:`The buttons on the map switch views. Grain, Game, Stone and Timber show how rich each hex is (up to three dots). Travel cost shows how slow each terrain is.`,do:'Try a map view now.',on:'mode',hl:'#modes'},
+  {t:'Your camp',x:`Your camp is the hex outlined in orange with a hut. The number is its population. It is selected now, and the panel on the right shows its details.`,do:'Click your camp if the panel shows another hex.',on:'camp'},
+  {t:'Needs',x:`Each person eats 1 food a turn (grain or meat) and needs 1 shelter and 1 clothing. When they are fed, people make shelter from wood and clothing from pelts on their own, which takes time away from work. Hungry people work less and die off. Fully supplied people have children.`,hl:'#needs'},
+  {t:'Workers',x:`Everyone works. Farmers grow grain, hunters bring meat and pelts, miners quarry stone and lumberjacks cut wood. Output depends on the hex's richness and falls off when too many people share one job.`,do:'Move one farmer to lumberjacks: press − on Farmers, then + on Lumberjacks.',on:'job',hl:'#jobs'},
+  {t:'End the turn',x:`When the jobs look right, end the turn. Workers produce, everyone eats, stores spoil a little and the population changes.`,do:'Press End turn (or Enter).',on:'turn',hl:'#end'},
+  {t:'The stockpile',x:`The stockpile shows what the camp holds, with last turn's output beside it in grey. Meat spoils fast and grain keeps. Watch food, wood and pelts: wood and pelts usually run short first.`,hl:'#stock'},
+  {t:'Industries',x:`A camp that stays fully supplied for 2 turns can spend surplus on industries. A flint knapper makes tools, a spear maker makes weapons, hut builders make shelter and room for more people, and a tannery stretches pelts. Move idle people or farmers into Artisans to staff them.`,hl:'#inds'},
+  {t:'Spread out',x:`Under "Send goods or settlers", pick People or a good and an amount, press Pick destination and click a hex. The route follows the cheapest terrain. Settlers carry 3 turns of food and start a new camp. Goods lose 3% per point of travel cost on the way.`,hl:'#ship'},
+  {t:'You are ready',x:`Balance food first, then wood and pelts, then build industries and spread out. You can reopen this tutorial any time from the Tutorial button at the top.`},
+];
+let tut=-1;
+const tutEl=document.getElementById('tut');
+function tutShow(i){
+  document.querySelectorAll('.hl').forEach(e=>e.classList.remove('hl'));
+  tut=i;if(i<0||i>=TUT.length){tut=-1;tutEl.hidden=true;try{localStorage.setItem('sahm-tut','done')}catch(e){}return}
+  const s=TUT[i];
+  tutEl.innerHTML=`<h2>${s.t}</h2><p>${s.x}</p>${s.do?`<p class="do">${s.do}</p>`:''}
+    <div class="row"><span class="step">${i+1} of ${TUT.length}</span>${i?'<button class="s" id="tback">Back</button>':''}<button class="s" id="tskip">${i===TUT.length-1?'Close':'Skip'}</button><button id="tnext">${i===TUT.length-1?'Start playing':s.on?'Skip step':'Next'}</button></div>`;
+  tutEl.hidden=false;
+  tutHl(true);
+  document.getElementById('tnext').onclick=()=>tutShow(i+1);
+  document.getElementById('tskip').onclick=()=>tutShow(-1);
+  if(i)document.getElementById('tback').onclick=()=>tutShow(i-1);
+}
+function tutEvent(ev){if(tut>=0&&TUT[tut].on===ev)tutShow(tut+1)}
+function tutHl(scroll){const s=TUT[tut];if(!s?.hl)return;const e=document.querySelector(s.hl);if(!e)return;e.classList.add('hl');if(scroll)e.scrollIntoView?.({block:'nearest',behavior:'smooth'})}
+document.getElementById('tutb').onclick=()=>tutShow(0);
 addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===document.body){document.getElementById('end').click()}if(e.key==='Escape'&&pick){pick=null;draw();render()}});
 
 function save(){} // state kept via claude.hot snapshot below
-window.claude?.hot?.snapshot?.(()=>({G,sel:sel?.id??null}));
+window.claude?.hot?.snapshot?.(()=>({G,sel:sel?.id??null,tut}));
 function start(d){
   G=d.G||M.newGame();sel=d.sel!=null?G.tiles[d.sel]:G.tiles[G.start];pick=null;
   cam.z=cv.clientWidth<600?.8:1;focus(G.tiles[G.start]);render();
+  let seen=null;try{seen=localStorage.getItem('sahm-tut')}catch(e){}
+  tutShow(d.tut!=null?d.tut:seen?-1:0);
 }
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 }

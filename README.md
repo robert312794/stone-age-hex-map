@@ -8,6 +8,8 @@ Open `index.html` in any browser. There is no build step.
 
 ## What's in it
 
+- A step-by-step tutorial that opens on first play and can be reopened from the Tutorial button.
+
 - A random 24×16 hex map with 7 terrain types. Each tile has a richness of 0 to 3 for grain, game, stone and timber.
 - Terrain sets each tile's population capacity and travel cost.
 - Citizens work as farmers, hunters, miners or lumberjacks, and they all consume food, shelter and clothing.
